@@ -12,6 +12,7 @@ import (
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relay/helper"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/service/relayconvert"
 	"github.com/QuantumNous/new-api/types"
 
 	"github.com/gin-gonic/gin"
@@ -80,21 +81,28 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 
 	var usage = &dto.Usage{}
 	var responseTextBuilder strings.Builder
+	var started bool
 
 	helper.StreamScannerHandler(c, resp, info, func(data string, sr *helper.StreamResult) {
 
-		// 检查当前数据是否包含 completed 状态和 usage 信息
 		var streamResponse dto.ResponsesStreamResponse
 		if err := common.UnmarshalJsonStr(data, &streamResponse); err != nil {
 			logger.LogError(c, "failed to unmarshal stream response: "+err.Error())
 			sr.Error(err)
 			return
 		}
+		started = true
+		if streamResponse.Type == "response.failed" || streamResponse.Type == "response.error" || streamResponse.Type == "error" {
+			info.MarkResponseFailed()
+		}
 		sendResponsesStreamData(c, streamResponse, data)
 		switch streamResponse.Type {
-		case "response.completed":
+		case "response.completed", "response.done", "response.failed", "response.incomplete", "response.cancelled", "response.canceled":
 			if streamResponse.Response != nil {
 				markResponsesMeaningfulOutput(info, streamResponse.Response)
+				if responseTextBuilder.Len() == 0 {
+					responseTextBuilder.WriteString(relayconvert.ExtractOutputTextFromResponses(streamResponse.Response))
+				}
 				if streamResponse.Response.Usage != nil {
 					if streamResponse.Response.Usage.InputTokens != 0 {
 						usage.PromptTokens = streamResponse.Response.Usage.InputTokens
@@ -116,13 +124,10 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 					c.Set("image_generation_call_size", streamResponse.Response.GetSize())
 				}
 			}
-		case "response.output_text.delta", "response.refusal.delta":
+		case "response.output_text.delta", "response.refusal.delta",
+			"response.reasoning_summary_text.delta", "response.reasoning_text.delta", "response.function_call_arguments.delta":
 			// 处理输出文本
 			responseTextBuilder.WriteString(streamResponse.Delta)
-			if strings.TrimSpace(streamResponse.Delta) != "" {
-				info.MarkMeaningfulOutput()
-			}
-		case "response.reasoning_summary_text.delta", "response.reasoning_text.delta", "response.function_call_arguments.delta":
 			if strings.TrimSpace(streamResponse.Delta) != "" {
 				info.MarkMeaningfulOutput()
 			}
@@ -154,7 +159,7 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 		}
 	}
 
-	if usage.PromptTokens == 0 && usage.CompletionTokens != 0 {
+	if usage.PromptTokens == 0 && (usage.CompletionTokens != 0 || (started && !info.HasResponseFailed())) {
 		usage.PromptTokens = info.GetEstimatePromptTokens()
 	}
 

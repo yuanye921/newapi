@@ -13,14 +13,14 @@ import (
 )
 
 var tokenSortColumns = map[string]string{
-	"id":           "id",
-	"name":         "name",
-	"status":       "status",
-	"quota":        "remain_quota",
-	"group":        "group",
-	"created_time": "created_time",
+	"id":            "id",
+	"name":          "name",
+	"status":        "status",
+	"quota":         "remain_quota",
+	"group":         "group",
+	"created_time":  "created_time",
 	"accessed_time": "accessed_time",
-	"expired_time": "expired_time",
+	"expired_time":  "expired_time",
 }
 
 type TokenSortOptions struct {
@@ -565,6 +565,13 @@ func InvalidateUserTokensCache(userId int) error {
 		Where("user_id = ?", userId).
 		Find(&tokens).Error; err != nil {
 		return err
+	}
+	return invalidateTokensCache(tokens)
+}
+
+func invalidateTokensCache(tokens []Token) error {
+	if !common.RedisEnabled {
+		return nil
 	}
 	var firstErr error
 	for _, t := range tokens {
