@@ -1,6 +1,7 @@
 package service
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -53,9 +54,9 @@ func ShouldDisableChannel(err *types.NewAPIError) bool {
 		return true
 	}
 	// Errors raised by new-api while preparing or converting the request do not
-	// indicate an unhealthy upstream channel. Their messages may contain text
-	// that happens to match an automatic-disable keyword.
-	if err.GetErrorType() == types.ErrorTypeNewAPIError {
+	// indicate an unhealthy upstream channel. Transport and upstream response
+	// errors keep their normal health behavior.
+	if isLocalRelayError(err) {
 		return false
 	}
 	if types.IsSkipRetryError(err) {
@@ -68,6 +69,29 @@ func ShouldDisableChannel(err *types.NewAPIError) bool {
 	lowerMessage := strings.ToLower(err.Error())
 	search, _ := AcSearch(lowerMessage, operation_setting.AutomaticDisableKeywords, true)
 	return search
+}
+
+func isLocalRelayError(err *types.NewAPIError) bool {
+	if err == nil || types.IsChannelError(err) {
+		return false
+	}
+	if err.GetErrorCode() == types.ErrorCodeDoRequestFailed || err.GetErrorType() != types.ErrorTypeNewAPIError {
+		return false
+	}
+	switch err.GetErrorCode() {
+	case types.ErrorCodeReadResponseBodyFailed,
+		types.ErrorCodeBadResponseStatusCode,
+		types.ErrorCodeBadResponse,
+		types.ErrorCodeBadResponseBody,
+		types.ErrorCodeEmptyResponse,
+		types.ErrorCodeAwsInvokeError:
+		return false
+	}
+	var inner *types.NewAPIError
+	if errors.As(err.Unwrap(), &inner) && inner != err {
+		return isLocalRelayError(inner)
+	}
+	return true
 }
 
 func ShouldEnableChannel(newAPIError *types.NewAPIError, status int) bool {
