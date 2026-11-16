@@ -2,6 +2,7 @@ package common
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
 	"testing"
@@ -14,6 +15,32 @@ import (
 	"github.com/samber/lo"
 	"github.com/stretchr/testify/require"
 )
+
+func TestParamOverrideRequestValueTypeErrorIsDistinguished(t *testing.T) {
+	input := []byte(`{"temperature":"hot"}`)
+	override := map[string]interface{}{
+		"operations": []interface{}{
+			map[string]interface{}{
+				"path":  "model",
+				"mode":  "set",
+				"value": "test",
+				"conditions": []interface{}{
+					map[string]interface{}{
+						"path":  "temperature",
+						"mode":  "gt",
+						"value": 0.5,
+					},
+				},
+			},
+		},
+	}
+
+	_, err := ApplyParamOverride(input, override, nil)
+	var valueErr *ParamOverrideRequestValueError
+	require.ErrorAs(t, err, &valueErr)
+	require.Equal(t, "temperature", valueErr.Path)
+	require.True(t, errors.Is(err, valueErr.Err))
+}
 
 func TestApplyParamOverrideTrimPrefix(t *testing.T) {
 	// trim_prefix example:

@@ -236,6 +236,29 @@ func TestCalculateTextQuotaSummaryUsesClaudeBillingUsageBeforeTopLevelUsage(t *t
 	require.Equal(t, 118, summary.Quota)
 }
 
+func TestClaudeCacheOnlyUsageStillProducesCharge(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	info := &relaycommon.RelayInfo{
+		RelayFormat:     types.RelayFormatClaude,
+		OriginModelName: "claude-cache-only",
+		PriceData: types.PriceData{
+			ModelRatio: 1, CacheRatio: 0.1,
+			GroupRatioInfo: types.GroupRatioInfo{GroupRatio: 1},
+		},
+		StartTime: time.Now(),
+	}
+	usage := &dto.Usage{
+		BillingUsage: dto.NewClaudeMessagesBillingUsage(&dto.ClaudeUsage{CacheReadInputTokens: 100}),
+	}
+
+	summary := calculateTextQuotaSummary(ctx, info, effectiveBillingUsage(usage))
+
+	require.Zero(t, summary.TotalTokens)
+	require.True(t, summary.hasBillableUsage())
+	require.Greater(t, summary.Quota, 0)
+}
+
 func TestCalculateTextQuotaSummaryUsesGeminiBillingUsageBeforeTopLevelUsage(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	w := httptest.NewRecorder()
