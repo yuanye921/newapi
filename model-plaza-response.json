@@ -1,0 +1,32 @@
+#32 [GET] https://82.156.90.32:26853/static/js/btpanel-panel-business-runtime-lib.js?v=1791858789
+
+  General
+    status:    [200] OK
+    duration:  482ms
+    type:      script
+    mimeType:  text/javascript
+
+  Request headers
+    origin: https://82.156.90.32:26853
+    sec-ch-ua-platform: "Windows"
+    referer: https://82.156.90.32:26853/static/js/btpanel-panel-business-hooks-lib.js?v=1791858789
+    user-agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36
+    sec-ch-ua: "Google Chrome";v="159", "Not/A)Brand";v="8", "Chromium";v="159"
+    sec-ch-ua-mobile: ?0
+
+  Response headers
+    vary: Accept-Encoding
+    cache-control: public, max-age=86400
+    content-encoding: br
+    etag: "1791897178.6571236-7436-4140374941"
+    expires: Sat, 14 Nov 2026 11:37:12 GMT
+    accept-ranges: bytes
+    content-length: 2935
+    date: Fri, 13 Nov 2026 11:37:12 GMT
+    content-disposition: inline; filename=btpanel-panel-business-runtime-lib.js
+    content-type: text/javascript; charset=utf-8
+    server: nginx
+    last-modified: Tue, 13 Oct 2026 13:12:58 GMT
+    x-frame-options: SAMEORIGIN
+
+Call browser_network_request with part="response-body" to read the response body.

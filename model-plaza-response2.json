@@ -1,0 +1,31 @@
+#148 [GET] https://1003gou.sbs/api/v1/model-plaza?timezone=Asia%2FShanghai
+
+  General
+    status:    [200] 
+    duration:  914ms
+    type:      xhr
+    mimeType:  application/json
+
+  Request headers
+    sec-ch-ua-platform: "Windows"
+    authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VyX2lkIjo4NywiZW1haWwiOiIzNzk4MDg0NzZAcXEuY29tIiwicm9sZSI6InVzZXIiLCJ0b2tlbl92ZXJzaW9uIjo4NTQyNjM1NjUwOTQzODIxMzEyLCJzaWQiOiJjNmRjMmU0NDU3ZTRlNTlmZmI5MDBkYWFiODAyY2MwYiIsImJuZCI6ImI2OGYwZGM5MmRjNmFiMTA0MDcwMTVlMTEwNmQxM2JkIiwiZXhwIjoxNzk0NjU5Njk3LCJuYmYiOjE3OTQ1NzMyOTcsImlhdCI6MTc5NDU3MzI5N30.Q2fAbwFQnCTwPxBfKhlwUf9MroqDSIbgpgqEb19JvLQ
+    referer: https://1003gou.sbs/model-plaza?embedded=1
+    accept-language: zh
+    sec-ch-ua: "Google Chrome";v="159", "Not/A)Brand";v="8", "Chromium";v="159"
+    sec-ch-ua-mobile: ?0
+    user-agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36
+    accept: application/json, text/plain, */*
+
+  Response headers
+    strict-transport-security: max-age=31536000
+    x-request-id: 9b30f867-8e03-4bd8-bfad-bd5dea89ee6d
+    content-security-policy: default-src 'self'; worker-src 'self' blob:; script-src 'self' 'nonce-yJGMnmexbW3CLgKEGlT4yw==' https://challenges.cloudflare.com https://*.alicdn.com https://static.cloudflareinsights.com https://turing.captcha.qcloud.com https://turing.captcha.gtimg.com https://ca.turing.captcha.qcloud.com https://global.turing.captcha.gtimg.com https://www.tycaptcha.com https://cloudcache.tencentcs.com https://*.stripe.com https://static.airwallex.com https://checkout.airwallex.com https://static-demo.airwallex.com https://checkout-demo.airwallex.com; style-src 'self' 'unsafe-inline' https://*.captcha.gtimg.com https://fonts.googleapis.com https://*.alicdn.com https://static.airwallex.com https://checkout.airwallex.com https://static-demo.airwallex.com https://checkout-demo.airwallex.com; img-src 'self' data: blob: https:; font-src 'self' data: https://fonts.gstatic.com; connect-src 'self' https://turing.captcha.qcloud.com https://www.tycaptcha.com https://rce.tencentrio.com https:; frame-src 'self' https://challenges.cloudflare.com https://turing.captcha.qcloud.com https://ca.turing.captcha.qcloud.com https://www.tycaptcha.com https://*.stripe.com https://checkout.airwallex.com https://checkout-demo.airwallex.com https://1003gou.sbs https://catfk.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'
+    x-content-type-options: nosniff
+    referrer-policy: strict-origin-when-cross-origin
+    date: Fri, 13 Nov 2026 12:35:58 GMT
+    content-type: application/json; charset=utf-8
+    vary: Accept-Language
+    server: nginx
+    x-frame-options: DENY
+
+Call browser_network_request with part="response-body" to read the response body.
