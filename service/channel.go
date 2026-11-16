@@ -52,6 +52,12 @@ func ShouldDisableChannel(err *types.NewAPIError) bool {
 	if types.IsChannelError(err) {
 		return true
 	}
+	// Errors raised by new-api while preparing or converting the request do not
+	// indicate an unhealthy upstream channel. Their messages may contain text
+	// that happens to match an automatic-disable keyword.
+	if err.GetErrorType() == types.ErrorTypeNewAPIError {
+		return false
+	}
 	if types.IsSkipRetryError(err) {
 		return false
 	}
