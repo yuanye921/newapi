@@ -57,6 +57,7 @@ var channelUpstreamModelUpdateNotifyState = struct {
 	lastNotifiedAt      int64
 	lastChangedChannels int
 	lastFailedChannels  int
+	lastPriceChanges    int
 }{}
 
 type applyChannelUpstreamModelUpdatesRequest struct {
@@ -76,18 +77,32 @@ type applyAllChannelUpstreamModelUpdatesResult struct {
 }
 
 type detectChannelUpstreamModelUpdatesResult struct {
-	ChannelID       int      `json:"channel_id"`
-	ChannelName     string   `json:"channel_name"`
-	AddModels       []string `json:"add_models"`
-	RemoveModels    []string `json:"remove_models"`
-	LastCheckTime   int64    `json:"last_check_time"`
-	AutoAddedModels int      `json:"auto_added_models"`
+	ChannelID       int                        `json:"channel_id"`
+	ChannelName     string                     `json:"channel_name"`
+	AddModels       []string                   `json:"add_models"`
+	RemoveModels    []string                   `json:"remove_models"`
+	PriceChanges    []upstreamModelPriceChange `json:"price_changes,omitempty"`
+	LastCheckTime   int64                      `json:"last_check_time"`
+	AutoAddedModels int                        `json:"auto_added_models"`
 }
 
 type upstreamModelUpdateChannelSummary struct {
-	ChannelName string
-	AddCount    int
-	RemoveCount int
+	ChannelName      string
+	AddCount         int
+	RemoveCount      int
+	PriceChangeCount int
+}
+
+type upstreamModelPriceChange struct {
+	ChannelName string `json:"channel_name,omitempty"`
+	ModelName   string `json:"model_name"`
+	Previous    string `json:"previous"`
+	Current     string `json:"current"`
+}
+
+type upstreamModelSnapshot struct {
+	Models []string
+	Prices map[string]string
 }
 
 func normalizeModelNames(models []string) []string {
@@ -244,6 +259,96 @@ func collectPendingUpstreamModelChanges(channel *model.Channel, settings dto.Cha
 	return pendingAddModels, pendingRemoveModels, nil
 }
 
+func normalizeUpstreamModelPrice(raw []byte) (string, bool) {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return "", false
+	}
+
+	var value any
+	if err := common.Unmarshal([]byte(trimmed), &value); err != nil {
+		return trimmed, true
+	}
+	if object, ok := value.(map[string]any); ok && len(object) == 0 {
+		return "", false
+	}
+	encoded, err := common.Marshal(value)
+	if err != nil {
+		return trimmed, true
+	}
+	return string(encoded), true
+}
+
+func collectUpstreamModelPriceChanges(previous, current map[string]string) []upstreamModelPriceChange {
+	if len(previous) == 0 || len(current) == 0 {
+		return nil
+	}
+
+	changes := make([]upstreamModelPriceChange, 0)
+	for modelName, currentPrice := range current {
+		previousPrice, ok := previous[modelName]
+		if !ok || previousPrice == currentPrice {
+			continue
+		}
+		changes = append(changes, upstreamModelPriceChange{
+			ModelName: modelName,
+			Previous:  previousPrice,
+			Current:   currentPrice,
+		})
+	}
+	slices.SortFunc(changes, func(left, right upstreamModelPriceChange) int {
+		return strings.Compare(left.ModelName, right.ModelName)
+	})
+	return changes
+}
+
+func filterUpstreamModelPricesForChannel(channel *model.Channel, prices map[string]string) map[string]string {
+	// Keep only models configured on this channel (including mapping targets),
+	// so a large provider catalog does not inflate the channel settings JSON.
+	if channel == nil || len(prices) == 0 {
+		return nil
+	}
+
+	allowedModels := make(map[string]struct{})
+	for _, modelName := range normalizeModelNames(channel.GetModels()) {
+		allowedModels[modelName] = struct{}{}
+	}
+	for _, modelName := range normalizeChannelModelMapping(channel) {
+		modelName = strings.TrimSpace(modelName)
+		if modelName != "" {
+			allowedModels[modelName] = struct{}{}
+		}
+	}
+	if len(allowedModels) == 0 {
+		return nil
+	}
+
+	filtered := make(map[string]string)
+	for modelName, price := range prices {
+		if _, ok := allowedModels[modelName]; ok {
+			filtered[modelName] = price
+		}
+	}
+	return filtered
+}
+
+func mergeUpstreamModelPriceChanges(base, appended []upstreamModelPriceChange) []upstreamModelPriceChange {
+	merged := append([]upstreamModelPriceChange(nil), base...)
+	seen := make(map[string]struct{}, len(merged)+len(appended))
+	for _, change := range merged {
+		seen[change.ChannelName+"\x00"+change.ModelName] = struct{}{}
+	}
+	for _, change := range appended {
+		key := change.ChannelName + "\x00" + change.ModelName
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		merged = append(merged, change)
+	}
+	return merged
+}
+
 func getUpstreamModelUpdateMinCheckIntervalSeconds() int64 {
 	interval := int64(common.GetEnvOrDefault(
 		"CHANNEL_UPSTREAM_MODEL_UPDATE_MIN_CHECK_INTERVAL_SECONDS",
@@ -255,7 +360,11 @@ func getUpstreamModelUpdateMinCheckIntervalSeconds() int64 {
 	return interval
 }
 
-func fetchChannelUpstreamModelIDs(channel *model.Channel) ([]string, error) {
+// fetchChannelUpstreamModelSnapshot keeps the model IDs and any provider-supplied
+// pricing metadata together. Pricing is optional because most compatible model
+// endpoints expose IDs only; OpenRouter and similar endpoints expose a pricing
+// object that can be compared between scheduled checks.
+func fetchChannelUpstreamModelSnapshot(channel *model.Channel) (upstreamModelSnapshot, error) {
 	baseURL := constant.ChannelBaseURLs[channel.Type]
 	if channel.GetBaseURL() != "" {
 		baseURL = channel.GetBaseURL()
@@ -265,24 +374,24 @@ func fetchChannelUpstreamModelIDs(channel *model.Channel) ([]string, error) {
 		key := strings.TrimSpace(strings.Split(channel.Key, "\n")[0])
 		models, err := ollama.FetchOllamaModels(baseURL, key)
 		if err != nil {
-			return nil, err
+			return upstreamModelSnapshot{}, err
 		}
-		return normalizeModelNames(lo.Map(models, func(item ollama.OllamaModel, _ int) string {
+		return upstreamModelSnapshot{Models: normalizeModelNames(lo.Map(models, func(item ollama.OllamaModel, _ int) string {
 			return item.Name
-		})), nil
+		}))}, nil
 	}
 
 	if channel.Type == constant.ChannelTypeGemini {
 		key, _, apiErr := channel.GetNextEnabledKey()
 		if apiErr != nil {
-			return nil, fmt.Errorf("获取渠道密钥失败: %w", apiErr)
+			return upstreamModelSnapshot{}, fmt.Errorf("获取渠道密钥失败: %w", apiErr)
 		}
 		key = strings.TrimSpace(key)
 		models, err := gemini.FetchGeminiModels(baseURL, key, channel.GetSetting().Proxy)
 		if err != nil {
-			return nil, err
+			return upstreamModelSnapshot{}, err
 		}
-		return normalizeModelNames(models), nil
+		return upstreamModelSnapshot{Models: normalizeModelNames(models)}, nil
 	}
 
 	var url string
@@ -313,23 +422,23 @@ func fetchChannelUpstreamModelIDs(channel *model.Channel) ([]string, error) {
 
 	key, _, apiErr := channel.GetNextEnabledKey()
 	if apiErr != nil {
-		return nil, fmt.Errorf("获取渠道密钥失败: %w", apiErr)
+		return upstreamModelSnapshot{}, fmt.Errorf("获取渠道密钥失败: %w", apiErr)
 	}
 	key = strings.TrimSpace(key)
 
 	headers, err := buildFetchModelsHeaders(channel, key)
 	if err != nil {
-		return nil, err
+		return upstreamModelSnapshot{}, err
 	}
 
 	body, err := GetResponseBody(http.MethodGet, url, channel, headers)
 	if err != nil {
-		return nil, err
+		return upstreamModelSnapshot{}, err
 	}
 
 	var result OpenAIModelsResponse
 	if err := common.Unmarshal(body, &result); err != nil {
-		return nil, err
+		return upstreamModelSnapshot{}, err
 	}
 
 	ids := lo.Map(result.Data, func(item OpenAIModel, _ int) string {
@@ -339,7 +448,29 @@ func fetchChannelUpstreamModelIDs(channel *model.Channel) ([]string, error) {
 		return item.ID
 	})
 
-	return normalizeModelNames(ids), nil
+	prices := make(map[string]string)
+	for _, item := range result.Data {
+		modelName := strings.TrimSpace(item.ID)
+		if modelName == "" {
+			continue
+		}
+		if price, ok := normalizeUpstreamModelPrice(item.Pricing); ok {
+			prices[modelName] = price
+		}
+	}
+
+	return upstreamModelSnapshot{
+		Models: normalizeModelNames(ids),
+		Prices: prices,
+	}, nil
+}
+
+func fetchChannelUpstreamModelIDs(channel *model.Channel) ([]string, error) {
+	snapshot, err := fetchChannelUpstreamModelSnapshot(channel)
+	if err != nil {
+		return nil, err
+	}
+	return snapshot.Models, nil
 }
 
 func updateChannelUpstreamModelSettings(channel *model.Channel, settings dto.ChannelOtherSettings, updateModels bool) error {
@@ -358,23 +489,41 @@ func checkAndPersistChannelUpstreamModelUpdates(
 	settings *dto.ChannelOtherSettings,
 	force bool,
 	allowAutoApply bool,
-) (modelsChanged bool, autoAdded int, err error) {
+) (modelsChanged bool, autoAdded int, priceChanges []upstreamModelPriceChange, err error) {
 	now := common.GetTimestamp()
 	if !force {
 		minInterval := getUpstreamModelUpdateMinCheckIntervalSeconds()
 		if settings.UpstreamModelUpdateLastCheckTime > 0 &&
 			now-settings.UpstreamModelUpdateLastCheckTime < minInterval {
-			return false, 0, nil
+			return false, 0, nil, nil
 		}
 	}
 
-	pendingAddModels, pendingRemoveModels, fetchErr := collectPendingUpstreamModelChanges(channel, *settings)
+	snapshot, fetchErr := fetchChannelUpstreamModelSnapshot(channel)
 	settings.UpstreamModelUpdateLastCheckTime = now
 	if fetchErr != nil {
 		if err = updateChannelUpstreamModelSettings(channel, *settings, false); err != nil {
-			return false, 0, err
+			return false, 0, nil, err
 		}
-		return false, 0, fetchErr
+		return false, 0, nil, fetchErr
+	}
+	pendingAddModels, pendingRemoveModels := collectPendingUpstreamModelChangesFromModels(
+		channel.GetModels(),
+		snapshot.Models,
+		settings.UpstreamModelUpdateIgnoredModels,
+		normalizeChannelModelMapping(channel),
+	)
+	currentPrices := filterUpstreamModelPricesForChannel(channel, snapshot.Prices)
+	priceChanges = collectUpstreamModelPriceChanges(settings.UpstreamModelUpdateLastPrices, currentPrices)
+	if len(currentPrices) > 0 {
+		prices := make(map[string]string, len(settings.UpstreamModelUpdateLastPrices)+len(currentPrices))
+		for modelName, price := range settings.UpstreamModelUpdateLastPrices {
+			prices[modelName] = price
+		}
+		for modelName, price := range currentPrices {
+			prices[modelName] = price
+		}
+		settings.UpstreamModelUpdateLastPrices = prices
 	}
 
 	if allowAutoApply && settings.UpstreamModelUpdateAutoSyncEnabled && len(pendingAddModels) > 0 {
@@ -392,14 +541,14 @@ func checkAndPersistChannelUpstreamModelUpdates(
 	settings.UpstreamModelUpdateLastRemovedModels = pendingRemoveModels
 
 	if err = updateChannelUpstreamModelSettings(channel, *settings, modelsChanged); err != nil {
-		return false, autoAdded, err
+		return false, autoAdded, priceChanges, err
 	}
 	if modelsChanged {
 		if err = channel.UpdateAbilities(nil); err != nil {
-			return true, autoAdded, err
+			return true, autoAdded, priceChanges, err
 		}
 	}
-	return modelsChanged, autoAdded, nil
+	return modelsChanged, autoAdded, priceChanges, nil
 }
 
 func refreshChannelRuntimeCache() {
@@ -416,8 +565,12 @@ func refreshChannelRuntimeCache() {
 	service.ResetProxyClientCache()
 }
 
-func shouldSendUpstreamModelUpdateNotification(now int64, changedChannels int, failedChannels int) bool {
-	if changedChannels <= 0 && failedChannels <= 0 {
+func shouldSendUpstreamModelUpdateNotification(now int64, changedChannels int, failedChannels int, priceChangeCounts ...int) bool {
+	priceChanges := 0
+	if len(priceChangeCounts) > 0 {
+		priceChanges = priceChangeCounts[0]
+	}
+	if changedChannels <= 0 && failedChannels <= 0 && priceChanges <= 0 {
 		return true
 	}
 
@@ -427,13 +580,15 @@ func shouldSendUpstreamModelUpdateNotification(now int64, changedChannels int, f
 	if channelUpstreamModelUpdateNotifyState.lastNotifiedAt > 0 &&
 		now-channelUpstreamModelUpdateNotifyState.lastNotifiedAt < channelUpstreamModelUpdateNotifySuppressWindowSeconds &&
 		channelUpstreamModelUpdateNotifyState.lastChangedChannels == changedChannels &&
-		channelUpstreamModelUpdateNotifyState.lastFailedChannels == failedChannels {
+		channelUpstreamModelUpdateNotifyState.lastFailedChannels == failedChannels &&
+		channelUpstreamModelUpdateNotifyState.lastPriceChanges == priceChanges {
 		return false
 	}
 
 	channelUpstreamModelUpdateNotifyState.lastNotifiedAt = now
 	channelUpstreamModelUpdateNotifyState.lastChangedChannels = changedChannels
 	channelUpstreamModelUpdateNotifyState.lastFailedChannels = failedChannels
+	channelUpstreamModelUpdateNotifyState.lastPriceChanges = priceChanges
 	return true
 }
 
@@ -447,15 +602,21 @@ func buildUpstreamModelUpdateTaskNotificationContent(
 	channelSummaries []upstreamModelUpdateChannelSummary,
 	addModelSamples []string,
 	removeModelSamples []string,
+	priceChanges ...[]upstreamModelPriceChange,
 ) string {
 	var builder strings.Builder
 	failedChannels := len(failedChannelIDs)
+	priceChangeList := []upstreamModelPriceChange(nil)
+	if len(priceChanges) > 0 {
+		priceChangeList = priceChanges[0]
+	}
 	builder.WriteString(fmt.Sprintf(
-		"上游模型巡检摘要：检测渠道 %d 个，发现变更 %d 个，新增 %d 个，删除 %d 个，自动同步新增 %d 个，失败 %d 个。",
+		"上游模型巡检摘要：检测渠道 %d 个，发现模型变更 %d 个，新增 %d 个，删除 %d 个，价格变动 %d 个，自动同步新增 %d 个，失败 %d 个。",
 		checkedChannels,
 		changedChannels,
 		detectedAddModels,
 		detectedRemoveModels,
+		len(priceChangeList),
 		autoAddedModels,
 		failedChannels,
 	))
@@ -464,7 +625,11 @@ func buildUpstreamModelUpdateTaskNotificationContent(
 		displayCount := min(len(channelSummaries), channelUpstreamModelUpdateNotifyMaxChannelDetails)
 		builder.WriteString(fmt.Sprintf("\n\n变更渠道明细（展示 %d/%d）：", displayCount, len(channelSummaries)))
 		for _, summary := range channelSummaries[:displayCount] {
-			builder.WriteString(fmt.Sprintf("\n- %s (+%d / -%d)", summary.ChannelName, summary.AddCount, summary.RemoveCount))
+			builder.WriteString(fmt.Sprintf("\n- %s (+%d / -%d", summary.ChannelName, summary.AddCount, summary.RemoveCount))
+			if summary.PriceChangeCount > 0 {
+				builder.WriteString(fmt.Sprintf(", 价格变动 %d", summary.PriceChangeCount))
+			}
+			builder.WriteString(")")
 		}
 		if len(channelSummaries) > displayCount {
 			builder.WriteString(fmt.Sprintf("\n- 其余 %d 个渠道已省略", len(channelSummaries)-displayCount))
@@ -497,6 +662,21 @@ func buildUpstreamModelUpdateTaskNotificationContent(
 		}
 	}
 
+	if len(priceChangeList) > 0 {
+		displayCount := min(len(priceChangeList), channelUpstreamModelUpdateNotifyMaxModelDetails)
+		builder.WriteString(fmt.Sprintf("\n\n价格变动明细（展示 %d/%d）：", displayCount, len(priceChangeList)))
+		for _, change := range priceChangeList[:displayCount] {
+			modelLabel := change.ModelName
+			if change.ChannelName != "" {
+				modelLabel = fmt.Sprintf("%s / %s", change.ChannelName, change.ModelName)
+			}
+			builder.WriteString(fmt.Sprintf("\n- %s: %s → %s", modelLabel, change.Previous, change.Current))
+		}
+		if len(priceChangeList) > displayCount {
+			builder.WriteString(fmt.Sprintf("（其余 %d 个已省略）", len(priceChangeList)-displayCount))
+		}
+	}
+
 	if failedChannels > 0 {
 		displayCount := min(failedChannels, channelUpstreamModelUpdateNotifyMaxFailedChannelIDs)
 		displayIDs := lo.Map(failedChannelIDs[:displayCount], func(channelID int, _ int) string {
@@ -520,6 +700,8 @@ type upstreamModelUpdateSummary struct {
 	ChangedChannels      int `json:"changed_channels"`
 	DetectedAddModels    int `json:"detected_add_models"`
 	DetectedRemoveModels int `json:"detected_remove_models"`
+	PriceChangedChannels int `json:"price_changed_channels"`
+	DetectedPriceChanges int `json:"detected_price_changes"`
 	FailedChannels       int `json:"failed_channels"`
 	AutoAddedModels      int `json:"auto_added_models"`
 }
@@ -540,6 +722,8 @@ func runChannelUpstreamModelUpdateTaskOnce(ctx context.Context, force bool, allo
 	detectedAddModels := 0
 	detectedRemoveModels := 0
 	autoAddedModels := 0
+	priceChangedChannels := 0
+	detectedPriceChanges := make([]upstreamModelPriceChange, 0)
 	channelSummaries := make([]upstreamModelUpdateChannelSummary, 0)
 	addModelSamples := make([]string, 0)
 	removeModelSamples := make([]string, 0)
@@ -597,7 +781,7 @@ scanLoop:
 			}
 
 			checkedChannels++
-			modelsChanged, autoAdded, err := checkAndPersistChannelUpstreamModelUpdates(channel, &settings, force, allowAutoApply)
+			modelsChanged, autoAdded, priceChanges, err := checkAndPersistChannelUpstreamModelUpdates(channel, &settings, force, allowAutoApply)
 			if err != nil {
 				failedChannels++
 				failedChannelIDs = append(failedChannelIDs, channel.Id)
@@ -608,14 +792,22 @@ scanLoop:
 			currentRemoveModels := normalizeModelNames(settings.UpstreamModelUpdateLastRemovedModels)
 			currentAddCount := len(currentAddModels) + autoAdded
 			currentRemoveCount := len(currentRemoveModels)
+			for i := range priceChanges {
+				priceChanges[i].ChannelName = channel.Name
+			}
+			if len(priceChanges) > 0 {
+				priceChangedChannels++
+				detectedPriceChanges = mergeUpstreamModelPriceChanges(detectedPriceChanges, priceChanges)
+			}
 			detectedAddModels += currentAddCount
 			detectedRemoveModels += currentRemoveCount
-			if currentAddCount > 0 || currentRemoveCount > 0 {
+			if currentAddCount > 0 || currentRemoveCount > 0 || len(priceChanges) > 0 {
 				changedChannels++
 				channelSummaries = append(channelSummaries, upstreamModelUpdateChannelSummary{
-					ChannelName: channel.Name,
-					AddCount:    currentAddCount,
-					RemoveCount: currentRemoveCount,
+					ChannelName:      channel.Name,
+					AddCount:         currentAddCount,
+					RemoveCount:      currentRemoveCount,
+					PriceChangeCount: len(priceChanges),
 				})
 			}
 			addModelSamples = mergeModelNames(addModelSamples, currentAddModels)
@@ -656,27 +848,32 @@ scanLoop:
 		ChangedChannels:      changedChannels,
 		DetectedAddModels:    detectedAddModels,
 		DetectedRemoveModels: detectedRemoveModels,
+		PriceChangedChannels: priceChangedChannels,
+		DetectedPriceChanges: len(detectedPriceChanges),
 		FailedChannels:       failedChannels,
 		AutoAddedModels:      autoAddedModels,
 	}
 
 	if checkedChannels > 0 || common.DebugEnabled {
 		common.SysLog(fmt.Sprintf(
-			"upstream model update task done: checked_channels=%d changed_channels=%d detected_add_models=%d detected_remove_models=%d failed_channels=%d auto_added_models=%d",
+			"upstream model update task done: checked_channels=%d changed_channels=%d detected_add_models=%d detected_remove_models=%d price_changed_channels=%d detected_price_changes=%d failed_channels=%d auto_added_models=%d",
 			checkedChannels,
 			changedChannels,
 			detectedAddModels,
 			detectedRemoveModels,
+			priceChangedChannels,
+			len(detectedPriceChanges),
 			failedChannels,
 			autoAddedModels,
 		))
 	}
-	if changedChannels > 0 || failedChannels > 0 {
+	if changedChannels > 0 || failedChannels > 0 || len(detectedPriceChanges) > 0 {
 		now := common.GetTimestamp()
-		if !shouldSendUpstreamModelUpdateNotification(now, changedChannels, failedChannels) {
+		if !shouldSendUpstreamModelUpdateNotification(now, changedChannels, failedChannels, len(detectedPriceChanges)) {
 			common.SysLog(fmt.Sprintf(
-				"upstream model update notification skipped in 24h window: changed_channels=%d failed_channels=%d",
+				"upstream model update notification skipped in 24h window: changed_channels=%d price_changes=%d failed_channels=%d",
 				changedChannels,
+				len(detectedPriceChanges),
 				failedChannels,
 			))
 			return summary
@@ -693,6 +890,7 @@ scanLoop:
 				channelSummaries,
 				addModelSamples,
 				removeModelSamples,
+				detectedPriceChanges,
 			),
 		)
 	}
@@ -776,7 +974,7 @@ func DetectChannelUpstreamModelUpdates(c *gin.Context) {
 	}
 
 	settings := channel.GetOtherSettings()
-	modelsChanged, autoAdded, err := checkAndPersistChannelUpstreamModelUpdates(channel, &settings, true, false)
+	modelsChanged, autoAdded, priceChanges, err := checkAndPersistChannelUpstreamModelUpdates(channel, &settings, true, false)
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -793,6 +991,7 @@ func DetectChannelUpstreamModelUpdates(c *gin.Context) {
 			ChannelName:     channel.Name,
 			AddModels:       normalizeModelNames(settings.UpstreamModelUpdateLastDetectedModels),
 			RemoveModels:    normalizeModelNames(settings.UpstreamModelUpdateLastRemovedModels),
+			PriceChanges:    priceChanges,
 			LastCheckTime:   settings.UpstreamModelUpdateLastCheckTime,
 			AutoAddedModels: autoAdded,
 		},

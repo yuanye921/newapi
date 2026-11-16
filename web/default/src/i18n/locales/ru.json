@@ -1400,6 +1400,7 @@
     "Detected database": "Обнаруженная база данных",
     "Detected high-risk status code redirect rules": "Обнаружены следующие правила перенаправления кодов состояния высокого риска:",
     "Detection complete: {{add}} to add, {{remove}} to remove": "Обнаружение завершено: {{add}} для добавления, {{remove}} для удаления",
+    "Detection complete: {{add}} to add, {{remove}} to remove, {{price}} price changes": "Проверка завершена: добавить {{add}}, удалить {{remove}}, изменений цен {{price}}",
     "Detection failed": "Обнаружение не удалось",
     "Determines how this group is applied elsewhere.": "Определяет, как эта группа применяется в других местах.",
     "Deterministic sampling seed (best-effort)": "Сид детерминированного сэмплирования (по возможности)",

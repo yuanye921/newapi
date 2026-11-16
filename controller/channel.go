@@ -25,11 +25,12 @@ import (
 )
 
 type OpenAIModel struct {
-	ID         string         `json:"id"`
-	Object     string         `json:"object"`
-	Created    int64          `json:"created"`
-	OwnedBy    string         `json:"owned_by"`
-	Metadata   map[string]any `json:"metadata,omitempty"`
+	ID         string          `json:"id"`
+	Object     string          `json:"object"`
+	Created    int64           `json:"created"`
+	OwnedBy    string          `json:"owned_by"`
+	Pricing    json.RawMessage `json:"pricing,omitempty"`
+	Metadata   map[string]any  `json:"metadata,omitempty"`
 	Permission []struct {
 		ID                 string `json:"id"`
 		Object             string `json:"object"`

@@ -1400,6 +1400,7 @@
     "Detected database": "Base de données détectée",
     "Detected high-risk status code redirect rules": "Les règles de redirection de codes d'état à haut risque suivantes ont été détectées :",
     "Detection complete: {{add}} to add, {{remove}} to remove": "Détection terminée : {{add}} à ajouter, {{remove}} à supprimer",
+    "Detection complete: {{add}} to add, {{remove}} to remove, {{price}} price changes": "Détection terminée : {{add}} à ajouter, {{remove}} à supprimer, {{price}} changements de prix",
     "Detection failed": "Échec de la détection",
     "Determines how this group is applied elsewhere.": "Détermine comment ce groupe est appliqué ailleurs.",
     "Deterministic sampling seed (best-effort)": "Graine d'échantillonnage déterministe (meilleur effort)",

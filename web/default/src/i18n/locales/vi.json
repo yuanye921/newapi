@@ -1400,6 +1400,7 @@
     "Detected database": "Đã phát hiện cơ sở dữ liệu",
     "Detected high-risk status code redirect rules": "Phát hiện các quy tắc chuyển hướng mã trạng thái rủi ro cao sau:",
     "Detection complete: {{add}} to add, {{remove}} to remove": "Phát hiện hoàn tất: {{add}} để thêm, {{remove}} để xóa",
+    "Detection complete: {{add}} to add, {{remove}} to remove, {{price}} price changes": "Phát hiện hoàn tất: thêm {{add}}, xóa {{remove}}, thay đổi giá {{price}}",
     "Detection failed": "Phát hiện thất bại",
     "Determines how this group is applied elsewhere.": "Xác định cách nhóm này được áp dụng ở nơi khác.",
     "Deterministic sampling seed (best-effort)": "Hạt giống lấy mẫu xác định (cố gắng tốt nhất)",

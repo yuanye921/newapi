@@ -616,6 +616,14 @@ function buildSettingsJSON(formData: ChannelFormValues): string {
     ) {
       settingsObj.upstream_model_update_last_detected_models = []
     }
+    if (
+      !settingsObj.upstream_model_update_check_enabled ||
+      typeof settingsObj.upstream_model_update_last_prices !== 'object' ||
+      settingsObj.upstream_model_update_last_prices === null ||
+      Array.isArray(settingsObj.upstream_model_update_last_prices)
+    ) {
+      settingsObj.upstream_model_update_last_prices = {}
+    }
     if (typeof settingsObj.upstream_model_update_last_check_time !== 'number') {
       settingsObj.upstream_model_update_last_check_time = 0
     }

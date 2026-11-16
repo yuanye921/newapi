@@ -222,10 +222,14 @@ export function useChannelUpstreamUpdates(refresh: () => Promise<void>) {
         }
 
         toast.success(
-          t('Detection complete: {{add}} to add, {{remove}} to remove', {
-            add: data?.add_models?.length || 0,
-            remove: data?.remove_models?.length || 0,
-          })
+          t(
+            'Detection complete: {{add}} to add, {{remove}} to remove, {{price}} price changes',
+            {
+              add: data?.add_models?.length || 0,
+              remove: data?.remove_models?.length || 0,
+              price: data?.price_changes?.length || 0,
+            }
+          )
         )
         await refresh()
       } catch (e: unknown) {

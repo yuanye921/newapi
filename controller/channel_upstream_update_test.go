@@ -23,6 +23,54 @@ func TestNormalizeModelNames(t *testing.T) {
 	require.Equal(t, []string{"gpt-4o", "gpt-4.1"}, result)
 }
 
+func TestNormalizeUpstreamModelPrice(t *testing.T) {
+	price, ok := normalizeUpstreamModelPrice([]byte(`{"completion":"0.000004","prompt":"0.000001"}`))
+	require.True(t, ok)
+	require.Equal(t, `{"completion":"0.000004","prompt":"0.000001"}`, price)
+
+	_, ok = normalizeUpstreamModelPrice([]byte(`{}`))
+	require.False(t, ok)
+}
+
+func TestCollectUpstreamModelPriceChanges(t *testing.T) {
+	changes := collectUpstreamModelPriceChanges(
+		map[string]string{
+			"gpt-4o": `{"prompt":"0.000005","completion":"0.000015"}`,
+			"same":   `{"prompt":"0"}`,
+		},
+		map[string]string{
+			"gpt-4o": `{"prompt":"0.0000025","completion":"0.00001"}`,
+			"same":   `{"prompt":"0"}`,
+			"new":    `{"prompt":"0.000001"}`,
+		},
+	)
+
+	require.Equal(t, []upstreamModelPriceChange{{
+		ModelName: "gpt-4o",
+		Previous:  `{"prompt":"0.000005","completion":"0.000015"}`,
+		Current:   `{"prompt":"0.0000025","completion":"0.00001"}`,
+	}}, changes)
+}
+
+func TestFilterUpstreamModelPricesForChannel(t *testing.T) {
+	mapping := `{"alias-model":"upstream-model"}`
+	channel := &model.Channel{
+		Models:       "alias-model,gpt-4o",
+		ModelMapping: &mapping,
+	}
+
+	filtered := filterUpstreamModelPricesForChannel(channel, map[string]string{
+		"alias-model":    `{"prompt":"1"}`,
+		"upstream-model": `{"prompt":"2"}`,
+		"unused-model":   `{"prompt":"3"}`,
+	})
+
+	require.Equal(t, map[string]string{
+		"alias-model":    `{"prompt":"1"}`,
+		"upstream-model": `{"prompt":"2"}`,
+	}, filtered)
+}
+
 func TestMergeModelNames(t *testing.T) {
 	result := mergeModelNames(
 		[]string{"gpt-4o", "gpt-4.1"},
@@ -130,11 +178,13 @@ func TestBuildUpstreamModelUpdateTaskNotificationContent_OmitOverflowDetails(t *
 	channelSummaries := make([]upstreamModelUpdateChannelSummary, 0, 12)
 	for i := 0; i < 12; i++ {
 		channelSummaries = append(channelSummaries, upstreamModelUpdateChannelSummary{
-			ChannelName: "channel-" + string(rune('A'+i)),
-			AddCount:    i + 1,
-			RemoveCount: i,
+			ChannelName:      "channel-" + string(rune('A'+i)),
+			AddCount:         i + 1,
+			RemoveCount:      i,
+			PriceChangeCount: 0,
 		})
 	}
+	channelSummaries[0].PriceChangeCount = 1
 
 	content := buildUpstreamModelUpdateTaskNotificationContent(
 		24,
@@ -153,12 +203,21 @@ func TestBuildUpstreamModelUpdateTaskNotificationContent_OmitOverflowDetails(t *
 			"gpt-3.5-turbo", "claude-2.1", "gemini-1.5-pro", "mixtral-8x7b", "qwen-plus", "glm-4",
 			"yi-large", "moonshot-v1", "doubao-lite",
 		},
+		[]upstreamModelPriceChange{{
+			ChannelName: "channel-A",
+			ModelName:   "gpt-4o",
+			Previous:    `{"prompt":"0.000005"}`,
+			Current:     `{"prompt":"0.0000025"}`,
+		}},
 	)
 
 	require.Contains(t, content, "其余 4 个渠道已省略")
 	require.Contains(t, content, "其余 1 个已省略")
 	require.Contains(t, content, "失败渠道 ID（展示 10/12）")
 	require.Contains(t, content, "其余 2 个已省略")
+	require.Contains(t, content, "价格变动 1 个")
+	require.Contains(t, content, "channel-A (+1 / -0, 价格变动 1)")
+	require.Contains(t, content, "channel-A / gpt-4o")
 }
 
 func TestShouldSendUpstreamModelUpdateNotification(t *testing.T) {
@@ -166,6 +225,7 @@ func TestShouldSendUpstreamModelUpdateNotification(t *testing.T) {
 	channelUpstreamModelUpdateNotifyState.lastNotifiedAt = 0
 	channelUpstreamModelUpdateNotifyState.lastChangedChannels = 0
 	channelUpstreamModelUpdateNotifyState.lastFailedChannels = 0
+	channelUpstreamModelUpdateNotifyState.lastPriceChanges = 0
 	channelUpstreamModelUpdateNotifyState.Unlock()
 
 	baseTime := int64(2000000)
@@ -179,6 +239,8 @@ func TestShouldSendUpstreamModelUpdateNotification(t *testing.T) {
 	require.True(t, shouldSendUpstreamModelUpdateNotification(baseTime+10000, 0, 4))
 	require.True(t, shouldSendUpstreamModelUpdateNotification(baseTime+90000, 7, 0))
 	require.True(t, shouldSendUpstreamModelUpdateNotification(baseTime+90001, 0, 0))
+	require.True(t, shouldSendUpstreamModelUpdateNotification(baseTime+100000, 0, 0, 2))
+	require.False(t, shouldSendUpstreamModelUpdateNotification(baseTime+100001, 0, 0, 2))
 }
 
 func TestDetectAllChannelUpstreamModelUpdatesRejectsExistingActiveTask(t *testing.T) {

@@ -1400,6 +1400,7 @@
     "Detected database": "検出されたデータベース",
     "Detected high-risk status code redirect rules": "以下の高リスクステータスコードリダイレクトルールが検出されました：",
     "Detection complete: {{add}} to add, {{remove}} to remove": "検出完了：{{add}} 個追加、{{remove}} 個削除",
+    "Detection complete: {{add}} to add, {{remove}} to remove, {{price}} price changes": "検出完了：{{add}} 個追加、{{remove}} 個削除、価格変更 {{price}} 件",
     "Detection failed": "検出に失敗しました",
     "Determines how this group is applied elsewhere.": "このグループが他の場所でどのように適用されるかを決定します。",
     "Deterministic sampling seed (best-effort)": "可能な限り再現性のあるサンプリングシード",

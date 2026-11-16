@@ -1400,6 +1400,7 @@
     "Detected database": "检测到的数据库",
     "Detected high-risk status code redirect rules": "检测到以下高危状态码重定向规则：",
     "Detection complete: {{add}} to add, {{remove}} to remove": "检测完成：新增 {{add}} 个，删除 {{remove}} 个",
+    "Detection complete: {{add}} to add, {{remove}} to remove, {{price}} price changes": "检测完成：新增 {{add}} 个，删除 {{remove}} 个，价格变动 {{price}} 个",
     "Detection failed": "检测失败",
     "Determines how this group is applied elsewhere.": "确定此分组在其他地方的应用方式。",
     "Deterministic sampling seed (best-effort)": "尽量保证可复现的采样种子",

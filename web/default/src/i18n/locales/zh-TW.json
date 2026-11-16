@@ -1400,6 +1400,7 @@
     "Detected database": "偵測到的資料庫",
     "Detected high-risk status code redirect rules": "偵測到以下高危狀態碼重新導向規則：",
     "Detection complete: {{add}} to add, {{remove}} to remove": "偵測完成：新增 {{add}} 個，刪除 {{remove}} 個",
+    "Detection complete: {{add}} to add, {{remove}} to remove, {{price}} price changes": "偵測完成：新增 {{add}} 個，刪除 {{remove}} 個，價格變動 {{price}} 個",
     "Detection failed": "偵測失敗",
     "Determines how this group is applied elsewhere.": "確定此分組在其他地方的套用方式。",
     "Deterministic sampling seed (best-effort)": "盡量保證可復現的採樣種子",
