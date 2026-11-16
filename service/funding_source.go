@@ -40,7 +40,8 @@ func (w *WalletFunding) PreConsume(amount int) error {
 	if err := model.DecreaseUserQuota(w.userId, amount, false); err != nil {
 		return err
 	}
-	w.consumed = amount
+	// 重试前补扣会再次预扣，退款时必须退回全部预扣额度。
+	w.consumed += amount
 	return nil
 }
 
