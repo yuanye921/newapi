@@ -1,5 +1,7 @@
 package common
 
+import "strings"
+
 type DatabaseType string
 
 const (
@@ -41,4 +43,18 @@ func UsingLogDatabase(databaseType DatabaseType) bool {
 	return logDatabaseType == databaseType
 }
 
-var SQLitePath = "one-api.db?_busy_timeout=30000"
+// SQLitePath is the DSN for the default SQLite database. WAL keeps readers
+// from blocking the single writer, busy_timeout lets concurrent writers wait,
+// and immediate transactions avoid stale read snapshots before a write.
+var SQLitePath = "one-api.db?" + sqliteConcurrencyParams
+
+const sqliteConcurrencyParams = "_pragma=busy_timeout(30000)&_pragma=journal_mode(WAL)&_txlock=immediate"
+
+// sqliteDSN adds the project's concurrency-safe defaults to a bare path while
+// preserving an operator-supplied query string exactly as written.
+func sqliteDSN(path string) string {
+	if strings.Contains(path, "?") {
+		return path
+	}
+	return path + "?" + sqliteConcurrencyParams
+}
