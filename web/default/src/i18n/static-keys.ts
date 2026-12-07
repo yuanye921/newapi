@@ -143,6 +143,18 @@ export const STATIC_I18N_KEYS = [
   'Successfully created {{count}} redemption codes',
 
   // Home page (constants-driven labels)
+  'Hong Kong Server',
+  'Beijing Server',
+  'Pure & Unwatered',
+  '1:1 Top-up',
+  'Transparent Source',
+  'API Users Exclusive',
+  'API Q&A and after-sales support',
+  'Entry answer:',
+  'General Gaming Group',
+  'Interactive fiction chat, update requests, and community hangout.',
+  'Muted Announcement Group',
+  'Receives dual-track update broadcasts for games and API only.',
   'Cost Tracking',
   'Model Access',
   'Guardrails',

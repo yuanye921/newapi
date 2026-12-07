@@ -16,228 +16,234 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { CherryStudio } from '@lobehub/icons'
 import { Link } from '@tanstack/react-router'
-import { ArrowRight, BookOpen } from 'lucide-react'
+import { ArrowRight, Check, Copy } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
-import { Button } from '@/components/ui/button'
-import { useStatus } from '@/hooks/use-status'
+import { cn } from '@/lib/utils'
 
-import { HeroTerminalDemo } from '../hero-terminal-demo'
+import { PROPHET_ENDPOINTS, PROPHET_EXTERNAL_LINKS } from '../../constants'
+import { useCopyFeedback } from '../../hooks'
 
-interface HeroProps {
-  className?: string
-  isAuthenticated?: boolean
-}
+const HERO_HIGHLIGHTS = [
+  'Pure & Unwatered',
+  '1:1 Top-up',
+  'Transparent Source',
+] as const
 
-// Stylized three-dots indicator representing "More"
-const MoreIcon = () => (
-  <svg
-    className='text-muted-foreground/60 group-hover:text-foreground size-6 shrink-0 transition-colors'
-    viewBox='0 0 24 24'
-    fill='none'
-    xmlns='http://www.w3.org/2000/svg'
-  >
-    <circle cx='6' cy='12' r='2' fill='currentColor' />
-    <circle cx='12' cy='12' r='2' fill='currentColor' />
-    <circle cx='18' cy='12' r='2' fill='currentColor' />
-  </svg>
-)
-
-export function Hero(props: HeroProps) {
+export function Hero() {
   const { t } = useTranslation()
-  const { status } = useStatus()
-  const docsUrl =
-    (status?.docs_link as string | undefined) || 'https://docs.newapi.pro'
-
-  const renderDocsButton = () => {
-    const isExternal = docsUrl.startsWith('http')
-    if (isExternal) {
-      return (
-        <Button
-          variant='outline'
-          className='group border-border/50 hover:border-border hover:bg-muted/50 inline-flex h-11 items-center gap-1.5 rounded-lg px-5 text-sm font-medium'
-          render={
-            <a href={docsUrl} target='_blank' rel='noopener noreferrer' />
-          }
-        >
-          <BookOpen className='text-muted-foreground/80 group-hover:text-foreground size-4 transition-colors duration-200' />
-          <span>{t('Docs')}</span>
-        </Button>
-      )
-    }
-    return (
-      <Button
-        variant='outline'
-        className='group border-border/50 hover:border-border hover:bg-muted/50 inline-flex h-11 items-center gap-1.5 rounded-lg px-5 text-sm font-medium'
-        render={<Link to={docsUrl} />}
-      >
-        <BookOpen className='text-muted-foreground/80 group-hover:text-foreground size-4 transition-colors duration-200' />
-        <span>{t('Docs')}</span>
-      </Button>
-    )
-  }
+  const { copiedId, copyText } = useCopyFeedback()
 
   return (
-    <section className='relative z-10 overflow-hidden px-6 pt-24 pb-16 md:pt-32 md:pb-24 lg:pt-36 lg:pb-28'>
-      {/* Radial gradient background */}
-      <div
-        aria-hidden
-        className='pointer-events-none absolute inset-0 -z-10 opacity-25 dark:opacity-[0.12]'
-        style={{
-          background: [
-            'radial-gradient(ellipse 60% 50% at 20% 20%, oklch(0.72 0.18 250 / 80%) 0%, transparent 70%)',
-            'radial-gradient(ellipse 50% 40% at 80% 15%, oklch(0.65 0.15 200 / 60%) 0%, transparent 70%)',
-            'radial-gradient(ellipse 40% 35% at 40% 80%, oklch(0.70 0.12 280 / 40%) 0%, transparent 70%)',
-          ].join(', '),
-        }}
-      />
-      {/* Grid pattern */}
-      <div
-        aria-hidden
-        className='absolute inset-0 -z-10 bg-[linear-gradient(to_right,var(--border)_1px,transparent_1px),linear-gradient(to_bottom,var(--border)_1px,transparent_1px)] [mask-image:radial-gradient(ellipse_60%_50%_at_50%_30%,black_20%,transparent_100%)] bg-[size:4rem_4rem] opacity-[0.08]'
-      />
-
-      <div className='mx-auto grid max-w-6xl grid-cols-1 items-start gap-12 lg:grid-cols-12 lg:gap-8'>
-        {/* Left Column: Title, description, action buttons and application support */}
+    <section className='relative z-10 px-5 pt-28 pb-14 sm:px-6 md:pt-36 md:pb-20'>
+      <div className='mx-auto grid max-w-6xl grid-cols-1 items-center gap-10 lg:grid-cols-12 lg:gap-8'>
+        {/* Left Column: Title, tagline, quick actions, and highlights */}
         <div className='flex flex-col items-start text-left lg:col-span-6'>
-          {/* Top Pill Badge */}
           <div
-            className='landing-animate-fade-up mb-5 inline-flex items-center gap-1.5 rounded-full border border-blue-500/20 bg-blue-500/5 px-3 py-1.5 text-[11px] font-medium text-blue-600 opacity-0 shadow-xs dark:border-blue-400/20 dark:bg-blue-400/5 dark:text-blue-400'
+            className='landing-animate-fade-up mb-6 inline-flex items-center gap-2 rounded-full border border-violet-500/25 bg-violet-500/10 px-3.5 py-1.5 text-xs font-medium text-violet-700 dark:border-violet-400/25 dark:text-violet-300'
             style={{ animationDelay: '0ms' }}
           >
-            <span className='relative flex size-1.5'>
-              <span className='absolute inline-flex h-full w-full animate-ping rounded-full bg-blue-400 opacity-75' />
-              <span className='relative inline-flex size-1.5 rounded-full bg-blue-500 dark:bg-blue-400' />
+            <span className='relative flex size-2'>
+              <span className='absolute inline-flex h-full w-full animate-ping rounded-full bg-amber-400 opacity-75' />
+              <span className='relative inline-flex size-2 rounded-full bg-amber-400' />
             </span>
-            <span>{t('AI Application Infrastructure Foundation')}</span>
+            <span>{t('Astral Magic Hub · Dual-Line Direct Access')}</span>
           </div>
 
           <h1
-            className='landing-animate-fade-up text-[clamp(2.25rem,4.5vw,3.25rem)] leading-[1.15] font-bold tracking-tight'
+            className='landing-animate-fade-up text-4xl leading-[1.15] font-extrabold tracking-tight text-slate-900 sm:text-5xl lg:text-[3.4rem] dark:text-slate-50'
             style={{ animationDelay: '60ms' }}
           >
-            {t('Unified API Gateway for')}
-            <br />
-            <span className='bg-gradient-to-r from-blue-400 via-violet-400 to-purple-500 bg-clip-text text-transparent'>
-              {t('Vast Range of AI Models')}
+            <span>{t('Prophet')} </span>
+            <span className='bg-gradient-to-r from-blue-600 via-violet-600 to-amber-500 bg-clip-text text-transparent dark:from-blue-400 dark:via-violet-400 dark:to-amber-400'>
+              API
             </span>
           </h1>
+
           <p
-            className='landing-animate-fade-up text-muted-foreground/80 mt-5 max-w-xl text-base leading-relaxed opacity-0 md:text-[15px]'
+            className='landing-animate-fade-up mt-4 text-lg font-medium tracking-wide text-slate-600 italic sm:text-xl dark:text-slate-400'
             style={{ animationDelay: '120ms' }}
           >
-            {t(
-              'Access a vast selection of models via a standard, unified API protocol. Power AI applications, manage digital assets, and connect the Future.'
-            )}
+            {t('“Peer through the mists of time, connect boundless magic”')}
           </p>
 
           <div
-            className='landing-animate-fade-up mt-8 flex flex-wrap items-center gap-3 opacity-0'
+            className='landing-animate-fade-up mt-8 flex flex-wrap items-center gap-3'
             style={{ animationDelay: '180ms' }}
           >
-            {props.isAuthenticated ? (
-              <>
-                <Button
-                  className='group h-11 rounded-lg px-5 text-sm font-medium'
-                  render={<Link to='/dashboard' />}
-                >
-                  {t('Go to Dashboard')}
-                  <ArrowRight className='ml-1.5 size-4 transition-transform duration-200 group-hover:translate-x-0.5' />
-                </Button>
-                {renderDocsButton()}
-              </>
-            ) : (
-              <>
-                <Button
-                  className='group h-11 rounded-lg px-5 text-sm font-medium'
-                  render={<Link to='/sign-up' />}
-                >
-                  {t('Get Started')}
-                  <ArrowRight className='ml-1.5 size-4 transition-transform duration-200 group-hover:translate-x-0.5' />
-                </Button>
-                <Button
-                  variant='outline'
-                  className='border-border/50 hover:border-border hover:bg-muted/50 h-11 rounded-lg px-5 text-sm font-medium'
-                  render={<Link to='/pricing' />}
-                >
-                  {t('View Pricing')}
-                </Button>
-                {renderDocsButton()}
-              </>
-            )}
+            <Link
+              to='/keys'
+              className='group inline-flex h-11 items-center gap-2 rounded-xl bg-gradient-to-r from-indigo-600 via-violet-600 to-purple-600 px-5 text-sm font-semibold text-white shadow-[0_8px_26px_-6px_rgba(124,58,237,0.55)] transition-all hover:brightness-110'
+            >
+              <span>{t('Get API Key')}</span>
+              <ArrowRight
+                aria-hidden='true'
+                className='size-4 transition-transform group-hover:translate-x-0.5'
+              />
+            </Link>
+
+            <Link
+              to='/wallet'
+              className='prophet-bento-card inline-flex h-11 items-center gap-2 rounded-xl px-5 text-sm font-medium text-slate-900 dark:text-slate-100'
+            >
+              <span>{t('Prophet Crystal Top-up')}</span>
+            </Link>
+
+            <a
+              href={PROPHET_EXTERNAL_LINKS.TV_HUB}
+              target='_blank'
+              rel='noopener noreferrer'
+              className='inline-flex h-11 items-center gap-1.5 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 text-sm font-semibold text-amber-700 transition-colors hover:bg-amber-500/15 dark:text-amber-300'
+            >
+              <span>{t('Prophet TV Fiction')}</span>
+              <span aria-hidden='true'>➔</span>
+            </a>
           </div>
 
-          {/* Supported Apps (参考图二样式，进行卡片化和信息扩充设计，增加视觉高度) */}
           <div
-            className='landing-animate-fade-up mt-10 w-full max-w-xl opacity-0'
+            className='landing-animate-fade-up mt-9 flex w-full flex-wrap items-center gap-x-6 gap-y-2 border-t border-indigo-500/15 pt-6 text-xs font-medium text-slate-600 dark:border-violet-300/12 dark:text-slate-400'
             style={{ animationDelay: '240ms' }}
           >
-            <div className='mb-4 flex flex-col gap-1'>
-              <span className='text-muted-foreground/50 text-[10px] font-bold tracking-[0.15em] uppercase'>
-                {t('Supported Applications')}
-              </span>
-              <p className='text-muted-foreground/60 text-xs leading-relaxed'>
-                {t(
-                  'Supports one-click configuration and perfectly adapts to NewAPI multi-protocol configuration.'
-                )}
-              </p>
-            </div>
-            <div className='flex flex-wrap items-center gap-3'>
-              {/* Cherry Studio */}
-              <a
-                href='https://cherry-ai.com'
-                target='_blank'
-                rel='noopener noreferrer'
-                className='group border-border/40 bg-muted/15 text-foreground/80 hover:border-border hover:bg-muted/30 hover:text-foreground flex items-center gap-3 rounded-full border px-5 py-2.5 text-sm font-medium shadow-[0_1px_2.5px_rgba(0,0,0,0.01)] backdrop-blur-xs transition-all duration-300 hover:scale-[1.02]'
-              >
-                <CherryStudio.Color size={24} className='shrink-0' />
-                <span>Cherry Studio</span>
-              </a>
-
-              {/* CC Switch */}
-              <a
-                href='https://ccswitch.io'
-                target='_blank'
-                rel='noopener noreferrer'
-                className='group border-border/40 bg-muted/15 text-foreground/80 hover:border-border hover:bg-muted/30 hover:text-foreground flex items-center gap-3 rounded-full border px-5 py-2.5 text-sm font-medium shadow-[0_1px_2.5px_rgba(0,0,0,0.01)] backdrop-blur-xs transition-all duration-300 hover:scale-[1.02]'
-              >
-                <img
-                  src='https://ccswitch.io/favicon.png'
-                  alt='CC Switch'
-                  className='size-6 shrink-0 rounded-md object-contain'
-                  onError={(e) => {
-                    // Fallback to a styled text avatar if the remote favicon fails to load in sandbox or local environments
-                    e.currentTarget.style.display = 'none'
-                    const fallback = e.currentTarget.nextSibling as HTMLElement
-                    if (fallback) fallback.style.display = 'flex'
-                  }}
+            {HERO_HIGHLIGHTS.map((itemKey) => (
+              <span key={itemKey} className='inline-flex items-center gap-1.5'>
+                <Check
+                  aria-hidden='true'
+                  className='size-4 text-emerald-600 dark:text-emerald-400'
+                  strokeWidth={2.5}
                 />
-                <span
-                  style={{ display: 'none' }}
-                  className='size-6 shrink-0 items-center justify-center rounded-md bg-blue-500/10 text-[10px] font-bold text-blue-600 dark:bg-blue-400/10 dark:text-blue-400'
-                >
-                  CC
-                </span>
-                <span>CC Switch</span>
-              </a>
-
-              {/* "更多" */}
-              <div className='group border-border/40 bg-muted/15 text-foreground/55 hover:border-border hover:bg-muted/30 hover:text-foreground flex cursor-default items-center gap-2.5 rounded-full border px-5 py-2.5 text-sm font-medium shadow-[0_1px_2.5px_rgba(0,0,0,0.01)] backdrop-blur-xs transition-all duration-300 hover:scale-[1.02]'>
-                <MoreIcon />
-                <span>{t('More Apps')}</span>
-              </div>
-            </div>
+                <span>{t(itemKey)}</span>
+              </span>
+            ))}
           </div>
         </div>
 
-        {/* Right Column: Hero Terminal API Demo */}
+        {/* Right Column: Floo Network Endpoints Card + Orbital Rings */}
         <div
-          className='landing-animate-fade-up flex w-full justify-center opacity-0 lg:col-span-6'
-          style={{ animationDelay: '320ms' }}
+          className='landing-animate-fade-up relative lg:col-span-6'
+          style={{ animationDelay: '300ms' }}
         >
-          <HeroTerminalDemo className='mt-8 lg:mt-0' />
+          <div
+            aria-hidden='true'
+            className='pointer-events-none absolute -inset-8 -z-10 flex items-center justify-center'
+          >
+            <div
+              className='size-80 rounded-full border border-violet-500/15 sm:size-[23rem] dark:border-violet-400/15'
+              style={{ transform: 'rotate(-18deg) scaleY(0.54)' }}
+            />
+            <div
+              className='absolute size-72 rounded-full border border-amber-500/15 sm:size-[21rem] dark:border-amber-300/15'
+              style={{ transform: 'rotate(36deg) scaleY(0.58)' }}
+            />
+          </div>
+
+          <div className='prophet-bento-card relative overflow-hidden rounded-2xl p-6 sm:p-7'>
+            <div
+              aria-hidden='true'
+              className=' absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-violet-500/75 to-transparent dark:via-violet-400/75'
+            />
+
+            <div className='mb-5 flex items-center justify-between gap-3'>
+              <div className='flex items-center gap-3'>
+                <div
+                  aria-hidden='true'
+                  className='flex size-10 shrink-0 items-center justify-center rounded-xl border border-violet-500/25 bg-gradient-to-br from-blue-500/15 to-violet-500/20 text-violet-600 dark:text-violet-300'
+                >
+                  <svg
+                    className='size-5'
+                    viewBox='0 0 24 24'
+                    fill='none'
+                    stroke='currentColor'
+                    strokeWidth='1.8'
+                  >
+                    <circle cx='12' cy='12' r='9' opacity='0.4' />
+                    <ellipse
+                      cx='12'
+                      cy='12'
+                      rx='9'
+                      ry='3.8'
+                      transform='rotate(-24 12 12)'
+                    />
+                    <circle cx='12' cy='12' r='2.2' fill='currentColor' />
+                  </svg>
+                </div>
+                <div>
+                  <h2 className='text-base font-bold tracking-tight text-slate-900 sm:text-lg dark:text-slate-50'>
+                    {t('Floo Network Endpoints')}
+                  </h2>
+                  <p className='text-xs text-slate-500 dark:text-slate-400'>
+                    {t(
+                      'Click to copy the full URL and paste into your client API Address / Base URL'
+                    )}
+                  </p>
+                </div>
+              </div>
+
+              <div className='inline-flex shrink-0 items-center gap-1.5 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-1 text-xs font-medium text-emerald-700 dark:text-emerald-400'>
+                <span className='size-1.5 rounded-full bg-emerald-500' />
+                <span>{t('Dual Lines Online')}</span>
+              </div>
+            </div>
+
+            <div className='space-y-4'>
+              {PROPHET_ENDPOINTS.map((endpoint) => {
+                const isCopied = copiedId === endpoint.id
+                return (
+                  <div
+                    key={endpoint.id}
+                    className={cn(
+                      'prophet-inner-panel rounded-xl p-4 transition-colors',
+                      endpoint.hoverBorderClass
+                    )}
+                  >
+                    <div className='mb-2 flex items-center justify-between gap-2'>
+                      <span className='inline-flex items-center gap-2 text-xs font-semibold tracking-wide text-slate-600 dark:text-slate-300'>
+                        <span
+                          aria-hidden='true'
+                          className={cn('size-2 rounded-full', endpoint.dotClass)}
+                        />
+                        {t(endpoint.labelKey)}
+                      </span>
+                      <button
+                        type='button'
+                        onClick={() => copyText(endpoint.url, endpoint.id)}
+                        className={cn(
+                          'inline-flex items-center gap-1 rounded-lg border border-indigo-500/15 px-3 py-1 text-xs font-medium text-slate-600 transition-all dark:border-violet-300/15 dark:text-slate-300',
+                          endpoint.hoverBtnClass
+                        )}
+                      >
+                        {isCopied ? (
+                          <>
+                            <Check
+                              aria-hidden='true'
+                              className='size-3.5 text-emerald-500'
+                            />
+                            <span className='text-emerald-600 dark:text-emerald-400'>
+                              {t('Copied')}
+                            </span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy aria-hidden='true' className='size-3' />
+                            <span>{t('Copy')}</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                    <code className='block font-mono text-xs font-medium break-all text-emerald-700 sm:text-sm dark:text-emerald-400'>
+                      {endpoint.url}
+                    </code>
+                  </div>
+                )
+              })}
+            </div>
+
+            <p className='mt-4 text-xs leading-relaxed text-slate-500 dark:text-slate-400'>
+              {t(
+                'Tip: Clients such as SillyTavern and Cherry Studio can paste the full URL (including /v1) directly.'
+              )}
+            </p>
+          </div>
         </div>
       </div>
     </section>

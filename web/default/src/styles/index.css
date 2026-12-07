@@ -612,3 +612,132 @@ For commercial licensing, please contact support@quantumnous.com
     animation: none !important;
   }
 }
+
+/* ── Prophet starry homepage canvas, frosted cards & starlight twinkle ── */
+.prophet-sky-canvas {
+  background:
+    radial-gradient(
+      ellipse 80% 50% at 50% -5%,
+      rgb(99 102 241 / 0.13) 0%,
+      transparent 65%
+    ),
+    radial-gradient(
+      ellipse 55% 40% at 85% 25%,
+      rgb(168 85 247 / 0.1) 0%,
+      transparent 68%
+    ),
+    radial-gradient(
+      ellipse 50% 40% at 15% 65%,
+      rgb(245 158 11 / 0.08) 0%,
+      transparent 70%
+    ),
+    linear-gradient(180deg, #fcfdff 0%, #f3f6ff 38%, #f9f5ff 74%, #fcfdff 100%);
+}
+
+.dark .prophet-sky-canvas {
+  background:
+    radial-gradient(
+      ellipse 85% 55% at 50% -8%,
+      rgb(79 70 229 / 0.24) 0%,
+      transparent 68%
+    ),
+    radial-gradient(
+      ellipse 60% 45% at 85% 28%,
+      rgb(147 51 234 / 0.18) 0%,
+      transparent 70%
+    ),
+    radial-gradient(
+      ellipse 55% 40% at 12% 62%,
+      rgb(37 99 235 / 0.16) 0%,
+      transparent 70%
+    ),
+    linear-gradient(180deg, #050811 0%, #090e1f 36%, #100c22 72%, #060913 100%);
+}
+
+.prophet-bento-card {
+  background: rgb(255 255 255 / 0.82);
+  border: 1px solid rgb(99 102 241 / 0.14);
+  box-shadow: 0 18px 44px -20px rgb(30 41 59 / 0.08);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  transition:
+    transform 0.32s cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 0.3s ease,
+    background-color 0.3s ease;
+}
+
+.prophet-bento-card:hover {
+  transform: translateY(-3px);
+  background: rgb(255 255 255 / 0.95);
+  border-color: rgb(124 58 237 / 0.34);
+}
+
+.dark .prophet-bento-card {
+  background: rgb(15 22 42 / 0.48);
+  border-color: rgb(196 181 253 / 0.12);
+  box-shadow: 0 22px 55px -24px rgb(0 0 0 / 0.82);
+}
+
+.dark .prophet-bento-card:hover {
+  background: rgb(20 28 54 / 0.64);
+  border-color: rgb(167 139 250 / 0.38);
+}
+
+.prophet-inner-panel {
+  background: rgb(241 245 255 / 0.75);
+  border: 1px solid rgb(99 102 241 / 0.12);
+}
+
+.dark .prophet-inner-panel {
+  background: rgb(6 9 20 / 0.56);
+  border-color: rgb(196 181 253 / 0.11);
+}
+
+@keyframes prophet-twinkle-slow {
+  0%,
+  100% {
+    opacity: 0.25;
+    transform: scale(0.92);
+  }
+  50% {
+    opacity: 0.95;
+    transform: scale(1.08);
+  }
+}
+
+@keyframes prophet-twinkle-mid {
+  0%,
+  100% {
+    opacity: 0.85;
+  }
+  50% {
+    opacity: 0.2;
+  }
+}
+
+.prophet-twinkle-a {
+  animation: prophet-twinkle-slow 5.2s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.prophet-twinkle-b {
+  animation: prophet-twinkle-mid 6.8s ease-in-out infinite 1.4s;
+}
+
+.prophet-twinkle-c {
+  animation: prophet-twinkle-slow 4.4s ease-in-out infinite 2.6s;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .prophet-bento-card:hover {
+    transform: none;
+  }
+  .prophet-twinkle-a,
+  .prophet-twinkle-b,
+  .prophet-twinkle-c {
+    animation: none !important;
+  }
+}

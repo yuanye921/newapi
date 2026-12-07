@@ -35,6 +35,7 @@ import '@/lib/dayjs'
 import { initializeFrontendCache } from '@/lib/frontend-cache'
 import { handleServerError } from '@/lib/handle-server-error'
 import { useAuthStore } from '@/stores/auth-store'
+import { resolveSystemLogo } from '@/stores/system-config-store'
 
 import { DirectionProvider } from './context/direction-provider'
 import { FontProvider } from './context/font-provider'
@@ -116,25 +117,33 @@ declare module '@tanstack/react-router' {
 }
 
 // Render the app
-const rootElement = document.getElementById('root')!
+const rootElement = document.querySelector('#root')
 // Set document.title and favicon from cached status, then refresh from network
 ;(function initSystemBranding() {
   try {
-    if (typeof window === 'undefined' || typeof document === 'undefined') return
+    if (typeof window === 'undefined' || typeof document === 'undefined') {
+      return
+    }
     const apply = (name: string) => {
       document.title = name
-      const metaTitle = document.querySelector(
+      const metaTitle = document.querySelector<HTMLMetaElement>(
         'meta[name="title"]'
-      ) as HTMLMetaElement | null
-      if (metaTitle) metaTitle.setAttribute('content', name)
+      )
+      if (metaTitle) {
+        metaTitle.setAttribute('content', name)
+      }
     }
+    // Apply built-in crystal ball favicon immediately
+    applyFaviconToDom(resolveSystemLogo())
     // Cache-first
     try {
       const saved = localStorage.getItem('status')
       if (saved) {
         const s = JSON.parse(saved)
-        if (s?.system_name) apply(s.system_name)
-        if (s?.logo) applyFaviconToDom(s.logo)
+        if (s?.system_name) {
+          apply(s.system_name)
+        }
+        applyFaviconToDom(resolveSystemLogo(s?.logo))
       }
     } catch {
       /* empty */
@@ -150,7 +159,7 @@ const rootElement = document.getElementById('root')!
             /* empty */
           }
         }
-        if (s?.logo) applyFaviconToDom(s.logo as string)
+        applyFaviconToDom(resolveSystemLogo(s?.logo as string | undefined))
       })
       .catch(() => {
         /* empty */
@@ -159,7 +168,7 @@ const rootElement = document.getElementById('root')!
     /* empty */
   }
 })()
-if (!rootElement.innerHTML) {
+if (rootElement && !rootElement.innerHTML) {
   const root = ReactDOM.createRoot(rootElement)
   root.render(
     <StrictMode>

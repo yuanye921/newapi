@@ -21,6 +21,16 @@ import { persist } from 'zustand/middleware'
 
 import { DEFAULT_SYSTEM_NAME, DEFAULT_LOGO } from '@/lib/constants'
 
+export const BUILTIN_BRAND_LOGO = '/brand/prophet-logo.svg'
+
+export function resolveSystemLogo(rawLogo?: string): string {
+  const trimmed = rawLogo?.trim()
+  if (!trimmed || trimmed === DEFAULT_LOGO || /^https?:\/\//i.test(trimmed)) {
+    return BUILTIN_BRAND_LOGO
+  }
+  return trimmed
+}
+
 export type CurrencyDisplayType = 'USD' | 'CNY' | 'TOKENS' | 'CUSTOM'
 
 export interface CurrencyConfig {
@@ -74,16 +84,17 @@ export const useSystemConfigStore = create<SystemConfigState>()(
     (set) => ({
       config: {
         systemName: DEFAULT_SYSTEM_NAME,
-        logo: DEFAULT_LOGO,
+        logo: BUILTIN_BRAND_LOGO,
         currency: { ...DEFAULT_CURRENCY_CONFIG },
       },
       loading: true,
-      loadedLogoUrl: DEFAULT_LOGO,
+      loadedLogoUrl: BUILTIN_BRAND_LOGO,
       setConfig: (newConfig) =>
         set((state) => ({
           config: {
             ...state.config,
             ...newConfig,
+            logo: resolveSystemLogo(newConfig.logo ?? state.config.logo),
             currency: {
               ...state.config.currency,
               ...(newConfig.currency ?? {}),
@@ -99,6 +110,25 @@ export const useSystemConfigStore = create<SystemConfigState>()(
         config: state.config,
         loadedLogoUrl: state.loadedLogoUrl,
       }),
+      merge: (persistedState, currentState) => {
+        const persisted = persistedState as
+          | Partial<SystemConfigState>
+          | undefined
+        if (!persisted?.config) {
+          return currentState
+        }
+        const normalizedLogo = resolveSystemLogo(persisted.config.logo)
+        return {
+          ...currentState,
+          ...persisted,
+          config: {
+            ...currentState.config,
+            ...persisted.config,
+            logo: normalizedLogo,
+          },
+          loadedLogoUrl: resolveSystemLogo(persisted.loadedLogoUrl),
+        }
+      },
     }
   )
 )

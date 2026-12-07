@@ -16,132 +16,71 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-/**
- * Home page constants
- * All hardcoded data for home page sections
- */
-import { type TFunction } from 'i18next'
-
-// Layout - Main base classes
-export const MAIN_BASE_CLASSES = 'bg-background text-foreground w-full'
-
-// Hero section - AI Applications (Left side)
-export const AI_APPLICATIONS = [
-  'LobeHub.Color',
-  'Dify.Color',
-  'OpenWebUI',
-  'Cline',
-] as const
-
-// Hero section - AI Models (Right side)
-export const AI_MODELS = [
-  'Qwen.Color',
-  'DeepSeek.Color',
-  'Doubao.Color',
-  'OpenAI',
-  'Claude.Color',
-  'Gemini.Color',
-] as const
-
-// Hero section - Gateway Features
-export const GATEWAY_FEATURES = [
-  'Cost Tracking',
-  'Model Access',
-  'Guardrails',
-  'Observability',
-  'Budgets',
-  'Load Balancing',
-  'Rate Limiting',
-  'Token Mgmt',
-  'Prompt Caching',
-  'Pass-Through',
-] as const
-
-// Stats section - Default statistics
-export const DEFAULT_STATS = [
-  {
-    value: '50',
-    suffix: '+',
-    description: 'upstream services integrated',
-  },
-  {
-    value: '100',
-    suffix: '+',
-    description: 'model billing support',
-  },
-  {
-    value: '50',
-    suffix: '+',
-    description: 'compatible API routes',
-  },
-  {
-    value: '10',
-    suffix: '+',
-    description: 'scheduling controls',
-  },
-] as const
-
-// Features section - Default features
-export const DEFAULT_FEATURES = [
-  {
-    title: 'Lightning Fast',
-    description:
-      'Optimized network architecture ensures millisecond response times',
-    iconName: 'Zap',
-  },
-  {
-    title: 'Secure & Reliable',
-    description:
-      'Enterprise-grade security with comprehensive permission management',
-    iconName: 'Shield',
-  },
-  {
-    title: 'Global Coverage',
-    description: 'Multi-region deployment for stable global access',
-    iconName: 'Globe',
-  },
-  {
-    title: 'Developer Friendly',
-    description: 'Compatible API routes for common AI application workflows',
-    iconName: 'Code',
-  },
-  {
-    title: 'High Performance',
-    description: 'Support for high concurrency with automatic load balancing',
-    iconName: 'Gauge',
-  },
-  {
-    title: 'Transparent Billing',
-    description: 'Pay-as-you-go with real-time usage monitoring',
-    iconName: 'DollarSign',
-  },
-  {
-    title: 'Team Collaboration',
-    description: 'Multi-user management with flexible permission allocation',
-    iconName: 'Users',
-  },
-  {
-    title: 'Open Source',
-    description: 'Community driven, self-hosted, and extensible',
-    iconName: 'HeartHandshake',
-  },
-] as const
-
-export function getGatewayFeatures(t: TFunction) {
-  return GATEWAY_FEATURES.map((feature) => t(feature))
+export interface ProphetEndpointItem {
+  id: string
+  labelKey: string
+  url: string
+  dotClass: string
+  hoverBorderClass: string
+  hoverBtnClass: string
 }
 
-export function getDefaultStats(t: TFunction) {
-  return DEFAULT_STATS.map((stat) => ({
-    ...stat,
-    description: stat.description ? t(stat.description) : undefined,
-  }))
+export interface ProphetQqGroupItem {
+  id: string
+  nameKey: string
+  number: string
+  descKey: string
+  hoverBorderClass: string
+  answerLabelKey?: string
+  answerValue?: string
 }
 
-export function getDefaultFeatures(t: TFunction) {
-  return DEFAULT_FEATURES.map((feature) => ({
-    ...feature,
-    title: t(feature.title),
-    description: t(feature.description),
-  }))
-}
+export const PROPHET_EXTERNAL_LINKS = {
+  BALANCE_CHECKER: 'https://balance-checker.yuyanjia.top',
+  TV_HUB: 'https://hub.yuyanjia.top',
+} as const
+
+export const PROPHET_ENDPOINTS: readonly ProphetEndpointItem[] = [
+  {
+    id: 'hk',
+    labelKey: 'Hong Kong Server',
+    url: 'https://api.yuyanjia.top/v1',
+    dotClass: 'bg-blue-400 shadow-[0_0_8px_rgba(96,165,250,0.75)]',
+    hoverBorderClass: 'hover:border-blue-400/40',
+    hoverBtnClass: 'hover:border-blue-400/45 hover:text-blue-500 dark:hover:text-blue-400',
+  },
+  {
+    id: 'bj',
+    labelKey: 'Beijing Server',
+    url: 'https://82.156.90.32:3010/v1',
+    dotClass: 'bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.75)]',
+    hoverBorderClass: 'hover:border-amber-400/40',
+    hoverBtnClass: 'hover:border-amber-400/45 hover:text-amber-600 dark:hover:text-amber-400',
+  },
+] as const
+
+export const PROPHET_QQ_GROUPS: readonly ProphetQqGroupItem[] = [
+  {
+    id: 'api-exclusive',
+    nameKey: 'API Users Exclusive',
+    number: '1108815785',
+    descKey: 'API Q&A and after-sales support',
+    hoverBorderClass: 'hover:border-amber-500/35',
+    answerLabelKey: 'Entry answer:',
+    answerValue: '本杰驴',
+  },
+  {
+    id: 'game-general',
+    nameKey: 'General Gaming Group',
+    number: '916210704',
+    descKey: 'Interactive fiction chat, update requests, and community hangout.',
+    hoverBorderClass: 'hover:border-blue-500/35',
+  },
+  {
+    id: 'announcement-muted',
+    nameKey: 'Muted Announcement Group',
+    number: '335680410',
+    descKey: 'Receives dual-track update broadcasts for games and API only.',
+    hoverBorderClass: 'hover:border-violet-500/35',
+  },
+] as const

@@ -22,6 +22,7 @@ import { DEFAULT_SYSTEM_NAME, DEFAULT_LOGO } from '@/lib/constants'
 import { applyFaviconToDom } from '@/lib/dom-utils'
 import {
   useSystemConfigStore,
+  resolveSystemLogo,
   type CurrencyConfig,
   type CurrencyDisplayType,
   type SystemConfig,
@@ -94,7 +95,7 @@ export function mapStatusDataToConfig(
 
   return {
     systemName: data.system_name || DEFAULT_SYSTEM_NAME,
-    logo: data.logo || DEFAULT_LOGO,
+    logo: resolveSystemLogo(data.logo),
     footerHtml: data.footer_html,
     demoSiteEnabled: data.demo_site_enabled,
     displayTokenStatEnabled: data.display_token_stat_enabled,
@@ -174,8 +175,12 @@ export function useSystemConfig(options: UseSystemConfigOptions = {}) {
   useEffect(() => {
     const { logo } = config
 
-    // Skip if logo is already loaded
-    if (!logo || logo === loadedLogoUrl) return
+    // Skip preload if logo is already loaded, but ensure favicon is synced
+    if (!logo) return
+    if (logo === loadedLogoUrl) {
+      applyFaviconToDom(logo)
+      return
+    }
 
     // Preload new logo
     return preloadImage(

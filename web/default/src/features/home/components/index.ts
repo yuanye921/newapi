@@ -16,8 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-export { CTA } from './sections/cta'
-export { Features } from './sections/features'
+export { EcosystemContact } from './sections/ecosystem-contact'
 export { Hero } from './sections/hero'
-export { HowItWorks } from './sections/how-it-works'
-export { Stats } from './sections/stats'
+export { Manifesto } from './sections/manifesto'
+export { OnboardingGuide } from './sections/onboarding-guide'
+export { StarryBackground } from './starry-background'
