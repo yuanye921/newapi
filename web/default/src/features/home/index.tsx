@@ -24,22 +24,18 @@ import {
   Hero,
   Manifesto,
   OnboardingGuide,
-  StarryBackground,
 } from './components'
 
 export function Home() {
   return (
-    <PublicLayout showMainContainer={false}>
-      <div className='prophet-sky-canvas relative isolate min-h-svh'>
-        <StarryBackground />
-        <main className='relative z-10'>
-          <Hero />
-          <OnboardingGuide />
-          <Manifesto />
-          <EcosystemContact />
-        </main>
-        <Footer />
-      </div>
+    <PublicLayout showMainContainer={false} starryVariant='hero'>
+      <main>
+        <Hero />
+        <OnboardingGuide />
+        <Manifesto />
+        <EcosystemContact />
+      </main>
+      <Footer />
     </PublicLayout>
   )
 }

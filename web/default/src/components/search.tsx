@@ -38,7 +38,7 @@ export function Search({ className = '', placeholder }: SearchProps) {
     <Button
       variant='outline'
       className={cn(
-        'bg-muted/25 group text-muted-foreground hover:bg-accent relative h-8 w-full flex-1 justify-start rounded-md text-sm font-normal shadow-none sm:w-40 sm:pe-12 md:flex-none lg:w-52 xl:w-64',
+        'border-border/70 bg-background/55 hover:border-primary/35 hover:bg-accent/70 dark:bg-card/45 group text-muted-foreground relative h-8 w-full flex-1 justify-start rounded-lg text-sm font-normal shadow-none backdrop-blur-sm transition-colors sm:w-40 sm:pe-12 md:flex-none lg:w-52 xl:w-64',
         className
       )}
       onClick={() => setOpen(true)}

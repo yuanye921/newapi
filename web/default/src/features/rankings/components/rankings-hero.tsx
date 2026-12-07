@@ -44,7 +44,7 @@ export function RankingsHero(props: RankingsHeroProps) {
   return (
     <section className='space-y-5'>
       <div className='space-y-2'>
-        <h1 className='text-[clamp(1.75rem,4vw,2.5rem)] leading-[1.15] font-bold tracking-tight'>
+        <h1 className='bg-gradient-to-r from-slate-900 via-indigo-800 to-violet-700 bg-clip-text text-[clamp(1.75rem,4vw,2.5rem)] leading-[1.15] font-bold tracking-tight text-transparent dark:from-white dark:via-indigo-200 dark:to-violet-300'>
           {t('Rankings')}
         </h1>
         <p className='text-muted-foreground/80 max-w-2xl text-sm'>
@@ -80,7 +80,7 @@ export function RankingsHero(props: RankingsHeroProps) {
               <span
                 aria-hidden
                 className={cn(
-                  'bg-foreground absolute inset-x-3 -bottom-px h-[2px] rounded-full transition-opacity',
+                  'absolute inset-x-3 -bottom-px h-[2px] rounded-full bg-gradient-to-r from-indigo-500 via-violet-500 to-amber-400 transition-opacity',
                   isActive ? 'opacity-100' : 'opacity-0'
                 )}
               />

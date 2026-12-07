@@ -72,10 +72,14 @@ export function LegalDocument({
     return (
       <PublicLayout>
         <div className='mx-auto max-w-2xl py-12'>
-          <Card className='border-dashed'>
+          <Card className='prophet-glass-panel relative overflow-hidden'>
+            <div
+              aria-hidden='true'
+              className='pointer-events-none absolute inset-x-10 top-0 h-px bg-gradient-to-r from-transparent via-violet-400/65 to-transparent'
+            />
             <CardHeader className='flex flex-row items-center gap-4'>
-              <div className='bg-muted rounded-lg p-2'>
-                <FileWarning className='text-muted-foreground h-5 w-5' />
+              <div className='prophet-inner-panel rounded-xl p-2.5'>
+                <FileWarning className='text-primary h-5 w-5' />
               </div>
               <div className='space-y-1'>
                 <CardTitle className='text-lg font-semibold'>{title}</CardTitle>
@@ -94,7 +98,11 @@ export function LegalDocument({
     return (
       <PublicLayout>
         <div className='mx-auto max-w-2xl py-12'>
-          <Card>
+          <Card className='prophet-glass-panel relative overflow-hidden'>
+            <div
+              aria-hidden='true'
+              className='pointer-events-none absolute inset-x-10 top-0 h-px bg-gradient-to-r from-transparent via-indigo-400/65 to-transparent'
+            />
             <CardHeader>
               <CardTitle>{title}</CardTitle>
             </CardHeader>
@@ -131,16 +139,22 @@ export function LegalDocument({
           content={rawContent}
         />
       ) : (
-        <div className='mx-auto max-w-4xl space-y-6 py-12'>
-          <div className='space-y-2'>
-            <h1 className='text-3xl font-semibold tracking-tight'>{title}</h1>
-          </div>
+        <div className='mx-auto max-w-4xl py-8 sm:py-12'>
+          <div className='prophet-glass-panel relative space-y-6 overflow-hidden rounded-2xl p-6 sm:rounded-3xl sm:p-10'>
+            <div
+              aria-hidden='true'
+              className='pointer-events-none absolute inset-x-10 top-0 h-px bg-gradient-to-r from-transparent via-indigo-400/65 to-transparent'
+            />
+            <div className='border-border/60 space-y-2 border-b pb-4'>
+              <h1 className='text-3xl font-semibold tracking-tight'>{title}</h1>
+            </div>
 
-          <RichContent
-            mode='markdown'
-            content={rawContent}
-            className='prose-neutral dark:prose-invert max-w-none'
-          />
+            <RichContent
+              mode='markdown'
+              content={rawContent}
+              className='prose-neutral dark:prose-invert max-w-none'
+            />
+          </div>
         </div>
       )}
     </PublicLayout>

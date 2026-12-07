@@ -34,7 +34,7 @@ export function WalletStatsCard(props: WalletStatsCardProps) {
   const { t } = useTranslation()
   if (props.loading) {
     return (
-      <div className='grid grid-cols-3 divide-x rounded-lg border'>
+      <div className='divide-border/70 bg-card/75 dark:bg-card/55 grid grid-cols-3 divide-x overflow-hidden rounded-xl border shadow-xs backdrop-blur-md'>
         {['balance', 'usage', 'requests'].map((key) => (
           <div key={key} className='min-w-0 px-2.5 py-2.5 sm:px-5 sm:py-4'>
             <Skeleton className='h-3.5 w-full' />
@@ -77,7 +77,7 @@ export function WalletStatsCard(props: WalletStatsCardProps) {
   ]
 
   return (
-    <div className='grid grid-cols-3 divide-x rounded-lg border'>
+    <div className='divide-border/70 bg-card/75 dark:bg-card/55 relative grid grid-cols-3 divide-x overflow-hidden rounded-xl border shadow-xs backdrop-blur-md'>
       {stats.map((item) => (
         <div key={item.label} className='min-w-0 px-2.5 py-2.5 sm:px-5 sm:py-4'>
           <div className='flex items-center gap-1.5 sm:gap-2.5'>

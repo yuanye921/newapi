@@ -18,10 +18,15 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import type { TopNavLink } from '../types'
 import { PublicHeader, type PublicHeaderProps } from './public-header'
+import {
+  StarryBackground,
+  type StarryBackgroundVariant,
+} from './starry-background'
 
 type PublicLayoutProps = {
   children: React.ReactNode
   showMainContainer?: boolean
+  starryVariant?: Exclude<StarryBackgroundVariant, 'console'> | 'none'
   navContent?: React.ReactNode
   headerProps?: Omit<PublicHeaderProps, 'navContent'>
   navLinks?: TopNavLink[]
@@ -33,8 +38,12 @@ type PublicLayoutProps = {
 }
 
 export function PublicLayout(props: PublicLayoutProps) {
+  const starryVariant = props.starryVariant ?? 'subtle'
+
   return (
-    <div className='bg-background text-foreground relative min-h-svh overflow-x-clip'>
+    <div className='prophet-sky-canvas text-foreground relative isolate min-h-svh overflow-x-clip'>
+      {starryVariant !== 'none' && <StarryBackground variant={starryVariant} />}
+
       <PublicHeader
         navContent={props.navContent}
         navLinks={props.navLinks}
@@ -47,11 +56,11 @@ export function PublicLayout(props: PublicLayoutProps) {
       />
 
       {props.showMainContainer !== false ? (
-        <main className='container px-4 py-6 pt-20 md:px-4'>
+        <main className='relative z-10 container px-4 py-6 pt-20 md:px-4'>
           {props.children}
         </main>
       ) : (
-        props.children
+        <div className='relative z-10'>{props.children}</div>
       )}
     </div>
   )

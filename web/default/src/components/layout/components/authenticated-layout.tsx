@@ -26,6 +26,7 @@ import { cn } from '@/lib/utils'
 
 import { AppHeader } from './app-header'
 import { AppSidebar } from './app-sidebar'
+import { StarryBackground } from './starry-background'
 
 type AuthenticatedLayoutProps = {
   children?: React.ReactNode
@@ -37,10 +38,14 @@ export function AuthenticatedLayout(props: AuthenticatedLayoutProps) {
   return (
     <LayoutProvider>
       <SearchProvider>
-        <SidebarProvider defaultOpen={defaultOpen} className='flex-col'>
+        <SidebarProvider
+          defaultOpen={defaultOpen}
+          className='prophet-console-canvas relative isolate flex-col'
+        >
+          <StarryBackground variant='console' />
           <SkipToMain />
           <AppHeader />
-          <div className='flex min-h-0 w-full flex-1'>
+          <div className='relative z-10 flex min-h-0 w-full flex-1'>
             <AppSidebar />
             <SidebarInset
               className={cn(

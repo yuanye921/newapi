@@ -32,10 +32,16 @@ function EmptyAboutState() {
   const currentYear = new Date().getFullYear()
 
   return (
-    <div className='flex min-h-[60vh] items-center justify-center p-8'>
-      <div className='max-w-2xl space-y-6 text-center'>
+    <div className='flex min-h-[60vh] items-center justify-center p-4 sm:p-8'>
+      <div className='prophet-glass-panel relative max-w-2xl space-y-6 overflow-hidden rounded-2xl p-6 text-center sm:rounded-3xl sm:p-10'>
+        <div
+          aria-hidden='true'
+          className='pointer-events-none absolute inset-x-10 top-0 h-px bg-gradient-to-r from-transparent via-violet-400/70 to-transparent'
+        />
         <div className='flex justify-center'>
-          <Construction className='text-muted-foreground h-24 w-24' />
+          <div className='prophet-inner-panel flex size-20 items-center justify-center rounded-2xl'>
+            <Construction className='text-primary h-10 w-10' />
+          </div>
         </div>
         <div className='space-y-2'>
           <h2 className='text-2xl font-bold'>{t('No About Content Set')}</h2>
@@ -173,12 +179,18 @@ export function About() {
 
   return (
     <PublicLayout>
-      <div className='mx-auto max-w-6xl px-4 py-8'>
-        <RichContent
-          mode='markdown'
-          content={rawContent}
-          className='prose-neutral dark:prose-invert max-w-none'
-        />
+      <div className='mx-auto max-w-5xl px-4 py-8'>
+        <div className='prophet-glass-panel relative overflow-hidden rounded-2xl p-6 sm:rounded-3xl sm:p-10'>
+          <div
+            aria-hidden='true'
+            className='pointer-events-none absolute inset-x-10 top-0 h-px bg-gradient-to-r from-transparent via-indigo-400/65 to-transparent'
+          />
+          <RichContent
+            mode='markdown'
+            content={rawContent}
+            className='prose-neutral dark:prose-invert max-w-none'
+          />
+        </div>
       </div>
     </PublicLayout>
   )

@@ -101,10 +101,10 @@ function FilterChip(props: {
       type='button'
       onClick={props.onClick}
       className={cn(
-        'group inline-flex max-w-full items-center gap-1.5 rounded-md border px-2 py-1 text-xs font-medium transition-all',
+        'group inline-flex max-w-full items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-all',
         props.active
-          ? 'border-foreground/30 bg-foreground/5 text-foreground shadow-sm'
-          : 'border-border/70 bg-background text-muted-foreground hover:border-border hover:bg-muted/50 hover:text-foreground'
+          ? 'border-primary/45 bg-primary/12 text-primary shadow-xs dark:border-violet-400/40 dark:bg-primary/20 dark:text-violet-200'
+          : 'border-border/70 bg-background/70 dark:bg-background/45 text-muted-foreground hover:border-primary/30 hover:bg-primary/6 hover:text-foreground'
       )}
       title={props.option.label}
     >
@@ -115,10 +115,10 @@ function FilterChip(props: {
       {(props.option.suffix || props.option.count != null) && (
         <span
           className={cn(
-            'rounded-md px-1.5 py-0.5 text-[12px]',
+            'rounded-md px-1.5 py-0.5 text-[11px]',
             props.active
-              ? 'bg-background text-foreground'
-              : 'bg-muted text-muted-foreground'
+              ? 'bg-primary/15 text-primary dark:bg-primary/30 dark:text-violet-100'
+              : 'bg-muted/80 text-muted-foreground'
           )}
         >
           {props.option.suffix ?? props.option.count}
@@ -246,7 +246,12 @@ export function PricingSidebar(props: PricingSidebarProps) {
   ]
 
   return (
-    <aside className={cn('rounded-xl border p-3', props.className)}>
+    <aside
+      className={cn(
+        'bg-card/78 dark:bg-card/55 rounded-2xl border p-3.5 shadow-xs backdrop-blur-lg',
+        props.className
+      )}
+    >
       <div className='mb-2.5 flex items-center justify-between gap-2'>
         <div>
           <h2 className='text-foreground text-sm font-bold'>{t('Filter')}</h2>
