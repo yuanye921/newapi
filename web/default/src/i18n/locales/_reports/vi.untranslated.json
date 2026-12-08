@@ -1,0 +1,10 @@
+{
+  "Add payment method type alipay_f2f or leave it to be added automatically when credentials are complete.": "Add payment method type alipay_f2f or leave it to be added automatically when credentials are complete.",
+  "Alipay Face-to-Face Gateway": "Alipay Face-to-Face Gateway",
+  "Allow users to check in after yesterday's usage reaches the threshold": "Allow users to check in after yesterday's usage reaches the threshold",
+  "Check in after yesterday usage to receive quota rewards": "Check in after yesterday usage to receive quota rewards",
+  "Configuration for official Alipay face-to-face payment": "Configuration for official Alipay face-to-face payment",
+  "Leave blank unless rotating the key": "Leave blank unless rotating the key",
+  "Leave blank unless rotating the private key": "Leave blank unless rotating the private key",
+  "Rewards are based on yesterday usage and capped by admin settings": "Rewards are based on yesterday usage and capped by admin settings"
+}

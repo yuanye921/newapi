@@ -1,0 +1,18 @@
+{
+  "Add payment method type alipay_f2f or leave it to be added automatically when credentials are complete.": "Add payment method type alipay_f2f or leave it to be added automatically when credentials are complete.",
+  "Alipay App ID": "Alipay App ID",
+  "Alipay Face-to-Face Gateway": "Alipay Face-to-Face Gateway",
+  "Alipay gateway": "Alipay gateway",
+  "Alipay public key": "Alipay public key",
+  "Allow users to check in after yesterday's usage reaches the threshold": "Allow users to check in after yesterday's usage reaches the threshold",
+  "Application private key": "Application private key",
+  "Check in after yesterday usage to receive quota rewards": "Check in after yesterday usage to receive quota rewards",
+  "Configuration for official Alipay face-to-face payment": "Configuration for official Alipay face-to-face payment",
+  "Epay Alipay F2F": "Epay Alipay F2F",
+  "Leave blank unless rotating the key": "Leave blank unless rotating the key",
+  "Leave blank unless rotating the private key": "Leave blank unless rotating the private key",
+  "Minimum reward amount. Yesterday's usage must be at least 10 times this value.": "Minimum reward amount. Yesterday's usage must be at least 10 times this value.",
+  "Official Alipay open platform application APPID": "Official Alipay open platform application APPID",
+  "Rewards are based on yesterday usage and capped by admin settings": "Rewards are based on yesterday usage and capped by admin settings",
+  "Use sandbox gateway only for Alipay sandbox testing": "Use sandbox gateway only for Alipay sandbox testing"
+}
