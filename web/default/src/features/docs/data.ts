@@ -138,6 +138,39 @@ export function getChannelCategories(t: TFunction): ChannelCategory[] {
           ),
         },
         {
+          id: 'gemini-official-a',
+          tag: '[官A]',
+          searchKeyword: '[官A]',
+          name: t('AI Studio Official Direct'),
+          billing: t('Token-based'),
+          stars: 4,
+          models:
+            'gemini-3.8-flash / gemini-4-argon, carbon, hydrogen, neon',
+          summary: t(
+            'Official Google AI Studio forward channel in the same top quality tier as Vertex ([官V]), delivering authentic high-grade output.'
+          ),
+          caveat: t(
+            'Stability is moderate, stock runs out easily, and rates fluctuate noticeably with upstream market supply.'
+          ),
+        },
+        {
+          id: 'gemini-ais-rev',
+          tag: '[ais逆]',
+          searchKeyword: '[ais逆]',
+          name: t('AI Studio Reverse · Value Token Tier'),
+          billing: t('Token-based'),
+          stars: 4,
+          models:
+            'gemini-3.1-pro-preview / 3.8-flash / gemini-4-argon, carbon, hydrogen, neon',
+          highlight: t('Great Token Value'),
+          summary: t(
+            'AI Studio reverse token-metered channel supporting both Gemini and OpenAI endpoints, offering a much more economical token rate than forward routes.'
+          ),
+          caveat: t(
+            'Reverse pool stability can vary during peak hours—keep [enterprise] or [pla] ready as a fallback.'
+          ),
+        },
+        {
           id: 'gemini-web-rev',
           tag: '[官逆]',
           searchKeyword: '[官逆]',
