@@ -24,7 +24,8 @@ func TestSunoMerchantAPIBaseURLDetection(t *testing.T) {
 		want bool
 	}{
 		{name: "official host", url: "https://open.suno.cn", want: true},
-		{name: "explicit api path", url: "https://merchant.example/api/v1/", want: true},
+		{name: "explicit api v2 path", url: "https://merchant.example/api/v2/", want: true},
+		{name: "explicit api v1 path", url: "https://merchant.example/api/v1/", want: true},
 		{name: "legacy proxy", url: "https://proxy.example", want: false},
 	}
 
@@ -46,13 +47,19 @@ func TestSunoMerchantRequestURL(t *testing.T) {
 
 	url, err := adaptor.BuildRequestURL(merchantInfo)
 	require.NoError(t, err)
-	require.Equal(t, "https://open.suno.cn/api/v1/music/generate", url)
+	require.Equal(t, "https://open.suno.cn/api/v2/music/generate", url)
 
 	dashboardInfo := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{ChannelBaseUrl: "https://open.suno.cn/merchant/dashboard"}}
 	dashboardInfo.TaskRelayInfo = &relaycommon.TaskRelayInfo{Action: "MUSIC"}
 	url, err = adaptor.BuildRequestURL(dashboardInfo)
 	require.NoError(t, err)
-	require.Equal(t, "https://open.suno.cn/api/v1/music/generate", url)
+	require.Equal(t, "https://open.suno.cn/api/v2/music/generate", url)
+
+	legacyV1Info := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{ChannelBaseUrl: "https://open.suno.cn/api/v1"}}
+	legacyV1Info.TaskRelayInfo = &relaycommon.TaskRelayInfo{Action: "MUSIC"}
+	url, err = adaptor.BuildRequestURL(legacyV1Info)
+	require.NoError(t, err)
+	require.Equal(t, "https://open.suno.cn/api/v2/music/generate", url)
 
 	legacyInfo := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{ChannelBaseUrl: "https://proxy.example"}}
 	legacyInfo.TaskRelayInfo = &relaycommon.TaskRelayInfo{Action: "MUSIC"}
@@ -68,13 +75,23 @@ func TestSunoMerchantDoResponseTracksAllTaskIDs(t *testing.T) {
 	info := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{ChannelBaseUrl: "https://open.suno.cn"}, TaskRelayInfo: &relaycommon.TaskRelayInfo{PublicTaskID: "task_public"}}
 	resp := &http.Response{
 		StatusCode: http.StatusOK,
-		Body:       io.NopCloser(strings.NewReader(`{"data":{"task_ids":[204,205]}}`)),
+		Body:       io.NopCloser(strings.NewReader(`{"code":200,"data":{"task_ids":[204,205]}}`)),
 	}
 
 	taskID, _, taskErr := (&TaskAdaptor{}).DoResponse(c, resp, info)
 	require.Nil(t, taskErr)
 	require.Equal(t, "204,205", taskID)
 	require.JSONEq(t, `{"code":"success","message":"","data":"task_public"}`, writer.Body.String())
+
+	singleWriter := httptest.NewRecorder()
+	singleCtx, _ := gin.CreateTestContext(singleWriter)
+	singleResp := &http.Response{
+		StatusCode: http.StatusOK,
+		Body:       io.NopCloser(strings.NewReader(`{"code":200,"data":{"task_id":"1344761"}}`)),
+	}
+	singleID, _, singleErr := (&TaskAdaptor{}).DoResponse(singleCtx, singleResp, info)
+	require.Nil(t, singleErr)
+	require.Equal(t, "1344761", singleID)
 }
 
 func TestSunoMerchantFetchTaskNormalizesCompletedResult(t *testing.T) {
@@ -83,19 +100,19 @@ func TestSunoMerchantFetchTaskNormalizesCompletedResult(t *testing.T) {
 	requestedIDs := make([]string, 0, 2)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		require.Equal(t, http.MethodGet, r.Method)
-		require.Equal(t, "/api/v1/music/task", r.URL.Path)
+		require.Equal(t, "/api/v2/music/task", r.URL.Path)
 		require.Equal(t, "Bearer secret", r.Header.Get("Authorization"))
 		requestedIDs = append(requestedIDs, r.URL.Query().Get("id"))
 		w.Header().Set("Content-Type", "application/json")
 		if r.URL.Query().Get("id") == "204" {
-			_, _ = w.Write([]byte(`{"data":{"task_id":204,"status":"completed","result":{"custom_id":"clip-1","title":"Test song","fileInfo":{"mp3Url":"https://cdn.example/song.mp3","cosUrl":"https://cdn.example/cover.png"}}}}`))
+			_, _ = w.Write([]byte(`{"code":200,"data":{"task_id":204,"status":"completed","result":{"custom_id":"clip-1","title":"Test song","proxy_url":"https://proxy.suno.cn/clip-1.mp3","fileInfo":{"mp3Url":"https://cdn.example/song.mp3","cosUrl":"https://cdn.example/cover.png","duration":128.5}}}}`))
 			return
 		}
-		_, _ = w.Write([]byte(`{"data":{"task_id":205,"status":"completed","result":{"custom_id":"clip-2","title":"Test song 2","fileInfo":{"mp3Url":"https://cdn.example/song-2.mp3"}}}}`))
+		_, _ = w.Write([]byte(`{"code":200,"data":{"task_id":205,"status":"completed","result":{"custom_id":"clip-2","extend":"[{\"id\":\"clip-2\",\"title\":\"Test song 2\",\"audio_url\":\"https://cdn.example/song-2.mp3\"}]"}}}`))
 	}))
 	defer server.Close()
 
-	resp, err := (&TaskAdaptor{}).FetchTask(server.URL+"/api/v1", "secret", map[string]any{"ids": []string{"204,205"}}, "")
+	resp, err := (&TaskAdaptor{}).FetchTask(server.URL+"/api/v2", "secret", map[string]any{"ids": []string{"204,205"}}, "")
 	require.NoError(t, err)
 	defer resp.Body.Close()
 
@@ -114,7 +131,23 @@ func TestSunoMerchantFetchTaskNormalizesCompletedResult(t *testing.T) {
 	require.Len(t, songs, 2)
 	require.Equal(t, "clip-1", songs[0].ID)
 	require.Equal(t, "https://cdn.example/song.mp3", songs[0].AudioURL)
+	require.Equal(t, "https://proxy.suno.cn/clip-1.mp3", songs[0].CosURL)
+	require.Equal(t, "https://cdn.example/cover.png", songs[0].ImageURL)
 	require.Equal(t, "clip-2", songs[1].ID)
+	require.Equal(t, "https://cdn.example/song-2.mp3", songs[1].AudioURL)
+}
+
+func TestSunoMerchantFetchTaskCapturesV2ErrorField(t *testing.T) {
+	mapped := merchantTaskToSunoData("206", merchantTaskResponse{
+		Code: 200,
+		Data: merchantTaskData{
+			TaskID: "206",
+			Status: "failed",
+			Error:  "lyrics violated content policy",
+		},
+	})
+	require.Equal(t, "FAILURE", mapped.Status)
+	require.Equal(t, "lyrics violated content policy", mapped.FailReason)
 }
 
 func TestSunoMerchantLyricsIsRejected(t *testing.T) {

@@ -124,7 +124,23 @@ func (a *TaskAdaptor) DoResponse(c *gin.Context, resp *http.Response, info *rela
 			taskErr = service.TaskErrorWrapper(err, "unmarshal_response_body_failed", http.StatusInternalServerError)
 			return
 		}
-		merchantTaskIDs := normalizeMerchantTaskIDs(merchantResponse.Data.TaskIDs)
+		if merchantResponse.Code != 0 && merchantResponse.Code != http.StatusOK {
+			message := strings.TrimSpace(merchantResponse.Message)
+			if message == "" {
+				message = fmt.Sprintf("merchant Suno API returned code %d", merchantResponse.Code)
+			}
+			statusCode := http.StatusBadGateway
+			if merchantResponse.Code >= 400 && merchantResponse.Code < 500 {
+				statusCode = merchantResponse.Code
+			}
+			taskErr = service.TaskErrorWrapper(fmt.Errorf("%s", message), "fail_to_submit_task", statusCode)
+			return
+		}
+		rawIDs := merchantResponse.Data.TaskIDs
+		if len(rawIDs) == 0 && merchantResponse.Data.TaskID != nil {
+			rawIDs = []any{merchantResponse.Data.TaskID}
+		}
+		merchantTaskIDs := normalizeMerchantTaskIDs(rawIDs)
 		if len(merchantTaskIDs) == 0 {
 			message := merchantResponse.Message
 			if message == "" {
@@ -222,18 +238,22 @@ func actionValidate(c *gin.Context, sunoRequest *dto.SunoSubmitReq, action strin
 	return
 }
 
-// merchantGenerateResponse is the submit response returned by open.suno.cn.
-// The provider returns two numeric task IDs for one generation request. NewAPI
-// keeps one public task per request and stores the upstream IDs as a comma-
-// separated value so polling can return both generated clips together.
+// merchantGenerateResponse is the submit response returned by open.suno.cn (/api/v2).
+// The provider normally returns two task IDs in data.task_ids (or a single
+// data.task_id when upstream produces one clip). NewAPI keeps one public task per
+// request and stores the upstream IDs as a comma-separated value so polling can
+// return all generated clips together.
 type merchantGenerateResponse struct {
+	Code    int    `json:"code"`
 	Message string `json:"message"`
 	Data    struct {
+		TaskID  any   `json:"task_id"`
 		TaskIDs []any `json:"task_ids"`
 	} `json:"data"`
 }
 
 type merchantTaskResponse struct {
+	Code    int              `json:"code"`
 	Message string           `json:"message"`
 	Data    merchantTaskData `json:"data"`
 }
@@ -242,6 +262,7 @@ type merchantTaskData struct {
 	TaskID       any                 `json:"task_id"`
 	Status       string              `json:"status"`
 	Result       *merchantTaskResult `json:"result"`
+	Error        any                 `json:"error"`
 	ErrorMsg     string              `json:"errormsg"`
 	ErrorMessage string              `json:"error_message"`
 }
@@ -252,12 +273,25 @@ type merchantTaskResult struct {
 	Text              string                `json:"text"`
 	ModelName         string                `json:"model_name"`
 	MajorModelVersion string                `json:"major_model_version"`
+	ProxyURL          string                `json:"proxy_url"`
+	Extend            string                `json:"extend"`
+	ErrorMsg          string                `json:"errormsg"`
 	FileInfo          *merchantTaskFileInfo `json:"fileInfo"`
 }
 
 type merchantTaskFileInfo struct {
 	MP3URL   string  `json:"mp3Url"`
+	MP4URL   string  `json:"mp4Url"`
 	COSURL   string  `json:"cosUrl"`
+	Duration float64 `json:"duration"`
+}
+
+type merchantExtendClip struct {
+	ID       string  `json:"id"`
+	Title    string  `json:"title"`
+	AudioURL string  `json:"audio_url"`
+	VideoURL string  `json:"video_url"`
+	ImageURL string  `json:"image_url"`
 	Duration float64 `json:"duration"`
 }
 
@@ -267,7 +301,7 @@ func isSunoMerchantAPI(baseURL string) bool {
 		return false
 	}
 	path := strings.TrimRight(strings.ToLower(parsed.Path), "/")
-	if strings.HasSuffix(path, "/api/v1") {
+	if strings.HasSuffix(path, "/api/v1") || strings.HasSuffix(path, "/api/v2") {
 		return true
 	}
 	return strings.EqualFold(parsed.Hostname(), "open.suno.cn")
@@ -277,16 +311,22 @@ func sunoMerchantAPIBaseURL(baseURL string) string {
 	trimmed := strings.TrimRight(strings.TrimSpace(baseURL), "/")
 	parsed, err := url.Parse(trimmed)
 	if err == nil && strings.EqualFold(parsed.Hostname(), "open.suno.cn") {
-		parsed.Path = "/api/v1"
+		lowerPath := strings.TrimRight(strings.ToLower(parsed.Path), "/")
+		if strings.HasPrefix(lowerPath, "/api/v") && lowerPath != "/api/v1" {
+			parsed.Path = lowerPath
+		} else {
+			parsed.Path = "/api/v2"
+		}
 		parsed.RawPath = ""
 		parsed.RawQuery = ""
 		parsed.Fragment = ""
 		return strings.TrimRight(parsed.String(), "/")
 	}
-	if strings.HasSuffix(strings.ToLower(trimmed), "/api/v1") {
+	lowerTrimmed := strings.ToLower(trimmed)
+	if strings.HasSuffix(lowerTrimmed, "/api/v2") || strings.HasSuffix(lowerTrimmed, "/api/v1") {
 		return trimmed
 	}
-	return trimmed + "/api/v1"
+	return trimmed + "/api/v2"
 }
 
 func normalizeMerchantTaskIDs(values []any) []string {
@@ -353,43 +393,64 @@ func fetchSunoMerchantTasks(baseURL, key string, body map[string]any, proxy stri
 	}
 
 	items := make([]dto.SunoDataResponse, 0, len(ids))
+	var firstErr error
 	for _, idGroup := range ids {
 		atomicIDs := splitMerchantTaskIDs(idGroup)
 		if len(atomicIDs) == 0 {
 			continue
 		}
 		groupItems := make([]dto.SunoDataResponse, 0, len(atomicIDs))
+		var groupErr error
 		for _, id := range atomicIDs {
 			requestURL := strings.TrimRight(sunoMerchantAPIBaseURL(baseURL), "/") + "/music/task?id=" + url.QueryEscape(id)
 			req, err := http.NewRequest(http.MethodGet, requestURL, nil)
 			if err != nil {
-				return nil, err
+				groupErr = err
+				break
 			}
 			req.Header.Set("Accept", "application/json")
 			req.Header.Set("Authorization", "Bearer "+key)
 			resp, err := client.Do(req)
 			if err != nil {
-				return nil, err
+				groupErr = err
+				break
 			}
 			responseBody, readErr := io.ReadAll(resp.Body)
 			_ = resp.Body.Close()
 			if readErr != nil {
-				return nil, readErr
+				groupErr = readErr
+				break
 			}
 			if resp.StatusCode != http.StatusOK {
-				return nil, fmt.Errorf("merchant Suno task request returned status %d: %s", resp.StatusCode, strings.TrimSpace(string(responseBody)))
+				groupErr = fmt.Errorf("merchant Suno task request returned status %d: %s", resp.StatusCode, strings.TrimSpace(string(responseBody)))
+				break
 			}
 			var merchantResponse merchantTaskResponse
 			if err := common.Unmarshal(responseBody, &merchantResponse); err != nil {
-				return nil, fmt.Errorf("unmarshal merchant Suno task response: %w", err)
+				groupErr = fmt.Errorf("unmarshal merchant Suno task response: %w", err)
+				break
+			}
+			if merchantResponse.Code != 0 && merchantResponse.Code != http.StatusOK {
+				groupErr = fmt.Errorf("merchant Suno task response returned code %d: %s", merchantResponse.Code, strings.TrimSpace(merchantResponse.Message))
+				break
 			}
 			groupItems = append(groupItems, merchantTaskToSunoData(id, merchantResponse))
+		}
+		if groupErr != nil {
+			if firstErr == nil {
+				firstErr = groupErr
+			}
+			common.SysLog(fmt.Sprintf("fetchSunoMerchantTasks skipped task %s: %v", idGroup, groupErr))
+			continue
 		}
 		if len(groupItems) == 1 {
 			items = append(items, groupItems[0])
 		} else {
 			items = append(items, mergeMerchantTaskData(idGroup, groupItems))
 		}
+	}
+	if len(items) == 0 && firstErr != nil {
+		return nil, firstErr
 	}
 
 	payload, err := common.Marshal(dto.TaskResponse[[]dto.SunoDataResponse]{
@@ -444,11 +505,54 @@ func mergeMerchantTaskData(taskID string, items []dto.SunoDataResponse) dto.Suno
 	return merged
 }
 
+func merchantErrorText(raw any) string {
+	switch typed := raw.(type) {
+	case nil:
+		return ""
+	case string:
+		return strings.TrimSpace(typed)
+	case map[string]any:
+		if msg, ok := typed["message"].(string); ok && strings.TrimSpace(msg) != "" {
+			return strings.TrimSpace(msg)
+		}
+		encoded, err := common.Marshal(typed)
+		if err == nil {
+			return strings.TrimSpace(string(encoded))
+		}
+	}
+	return strings.TrimSpace(fmt.Sprintf("%v", raw))
+}
+
+func extractExtendClip(raw string, customID string) *merchantExtendClip {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || trimmed[0] != '[' {
+		return nil
+	}
+	var clips []merchantExtendClip
+	if err := common.Unmarshal([]byte(trimmed), &clips); err != nil || len(clips) == 0 {
+		return nil
+	}
+	if customID != "" {
+		for i := range clips {
+			if clips[i].ID == customID {
+				return &clips[i]
+			}
+		}
+	}
+	return &clips[0]
+}
+
 func merchantTaskToSunoData(taskID string, response merchantTaskResponse) dto.SunoDataResponse {
 	status := merchantStatusToSunoStatus(response.Data.Status)
 	failReason := strings.TrimSpace(response.Data.ErrorMsg)
 	if failReason == "" {
 		failReason = strings.TrimSpace(response.Data.ErrorMessage)
+	}
+	if failReason == "" {
+		failReason = merchantErrorText(response.Data.Error)
+	}
+	if failReason == "" && response.Data.Result != nil {
+		failReason = strings.TrimSpace(response.Data.Result.ErrorMsg)
 	}
 	if failReason == "" && status == "FAILURE" {
 		failReason = strings.TrimSpace(response.Message)
@@ -465,10 +569,37 @@ func merchantTaskToSunoData(taskID string, response merchantTaskResponse) dto.Su
 			MajorModelVersion: result.MajorModelVersion,
 			Status:            strings.ToLower(response.Data.Status),
 		}
+		proxyURL := strings.TrimSpace(result.ProxyURL)
 		if result.FileInfo != nil {
-			song.AudioURL = result.FileInfo.MP3URL
-			song.ImageURL = result.FileInfo.COSURL
+			song.AudioURL = strings.TrimSpace(result.FileInfo.MP3URL)
+			song.VideoURL = strings.TrimSpace(result.FileInfo.MP4URL)
+			song.ImageURL = strings.TrimSpace(result.FileInfo.COSURL)
 			song.Metadata.Duration = result.FileInfo.Duration
+		}
+		if extClip := extractExtendClip(result.Extend, result.CustomID); extClip != nil {
+			if song.AudioURL == "" {
+				song.AudioURL = strings.TrimSpace(extClip.AudioURL)
+			}
+			if song.VideoURL == "" {
+				song.VideoURL = strings.TrimSpace(extClip.VideoURL)
+			}
+			if song.ImageURL == "" {
+				song.ImageURL = strings.TrimSpace(extClip.ImageURL)
+			}
+			if song.Title == "" {
+				song.Title = strings.TrimSpace(extClip.Title)
+			}
+			if song.Metadata.Duration == nil || song.Metadata.Duration == float64(0) {
+				if extClip.Duration > 0 {
+					song.Metadata.Duration = extClip.Duration
+				}
+			}
+		}
+		if proxyURL != "" {
+			song.CosURL = proxyURL
+			if song.AudioURL == "" {
+				song.AudioURL = proxyURL
+			}
 		}
 		songs = append(songs, song)
 	}

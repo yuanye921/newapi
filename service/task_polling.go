@@ -235,36 +235,86 @@ func updateSunoTasks(ctx context.Context, channelId int, taskIds []string, taskM
 	if adaptor == nil {
 		return errors.New("adaptor not found")
 	}
+	baseURL := constant.ChannelBaseURLs[ch.Type]
+	if ch.GetBaseURL() != "" {
+		baseURL = ch.GetBaseURL()
+	}
+	defaultKey := strings.TrimSpace(ch.Key)
+	if ch.ChannelInfo.IsMultiKey {
+		if nextKey, _, keyErr := ch.GetNextEnabledKey(); keyErr == nil && strings.TrimSpace(nextKey) != "" {
+			defaultKey = strings.TrimSpace(nextKey)
+		} else if keys := ch.GetKeys(); len(keys) > 0 {
+			defaultKey = strings.TrimSpace(keys[0])
+		}
+	} else if idx := strings.IndexAny(defaultKey, "\r\n"); idx >= 0 {
+		defaultKey = strings.TrimSpace(defaultKey[:idx])
+	}
+	tasksByKey := make(map[string][]string)
+	keyOrder := make([]string, 0, 1)
+	for _, upstreamID := range taskIds {
+		key := defaultKey
+		if t := taskM[upstreamID]; t != nil && strings.TrimSpace(t.PrivateData.Key) != "" {
+			key = strings.TrimSpace(t.PrivateData.Key)
+		}
+		if _, exists := tasksByKey[key]; !exists {
+			keyOrder = append(keyOrder, key)
+		}
+		tasksByKey[key] = append(tasksByKey[key], upstreamID)
+	}
 	proxy := ch.GetSetting().Proxy
-	resp, err := adaptor.FetchTask(*ch.BaseURL, ch.Key, map[string]any{
-		"ids": taskIds,
-	}, proxy)
-	if err != nil {
-		common.SysLog(fmt.Sprintf("Get Task Do req error: %v", err))
-		return err
+	var responseData []dto.SunoDataResponse
+	var firstFetchErr error
+	for _, key := range keyOrder {
+		resp, fetchErr := adaptor.FetchTask(baseURL, key, map[string]any{
+			"ids": tasksByKey[key],
+		}, proxy)
+		if fetchErr != nil {
+			common.SysLog(fmt.Sprintf("Get Task Do req error: %v", fetchErr))
+			if firstFetchErr == nil {
+				firstFetchErr = fetchErr
+			}
+			continue
+		}
+		if resp.StatusCode != http.StatusOK {
+			_ = resp.Body.Close()
+			statusErr := fmt.Errorf("Get Task status code: %d", resp.StatusCode)
+			logger.LogError(ctx, statusErr.Error())
+			if firstFetchErr == nil {
+				firstFetchErr = statusErr
+			}
+			continue
+		}
+		responseBody, readErr := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if readErr != nil {
+			common.SysLog(fmt.Sprintf("Get Suno Task parse body error: %v", readErr))
+			if firstFetchErr == nil {
+				firstFetchErr = readErr
+			}
+			continue
+		}
+		var responseItems dto.TaskResponse[[]dto.SunoDataResponse]
+		if unmarshalErr := common.Unmarshal(responseBody, &responseItems); unmarshalErr != nil {
+			logger.LogError(ctx, fmt.Sprintf("Get Suno Task parse body error2: %v, body: %s", unmarshalErr, string(responseBody)))
+			if firstFetchErr == nil {
+				firstFetchErr = unmarshalErr
+			}
+			continue
+		}
+		if !responseItems.IsSuccess() {
+			common.SysLog(fmt.Sprintf("渠道 #%d 未完成的任务有: %d, 成功获取到任务数: %s", channelId, len(tasksByKey[key]), string(responseBody)))
+			if firstFetchErr == nil {
+				firstFetchErr = fmt.Errorf("suno fetch returned code %s: %s", responseItems.Code, responseItems.Message)
+			}
+			continue
+		}
+		responseData = append(responseData, responseItems.Data...)
 	}
-	if resp.StatusCode != http.StatusOK {
-		logger.LogError(ctx, fmt.Sprintf("Get Task status code: %d", resp.StatusCode))
-		return fmt.Errorf("Get Task status code: %d", resp.StatusCode)
-	}
-	defer resp.Body.Close()
-	responseBody, err := io.ReadAll(resp.Body)
-	if err != nil {
-		common.SysLog(fmt.Sprintf("Get Suno Task parse body error: %v", err))
-		return err
-	}
-	var responseItems dto.TaskResponse[[]dto.SunoDataResponse]
-	err = common.Unmarshal(responseBody, &responseItems)
-	if err != nil {
-		logger.LogError(ctx, fmt.Sprintf("Get Suno Task parse body error2: %v, body: %s", err, string(responseBody)))
-		return err
-	}
-	if !responseItems.IsSuccess() {
-		common.SysLog(fmt.Sprintf("渠道 #%d 未完成的任务有: %d, 成功获取到任务数: %s", channelId, len(taskIds), string(responseBody)))
-		return err
+	if len(responseData) == 0 && firstFetchErr != nil {
+		return firstFetchErr
 	}
 
-	for _, responseItem := range responseItems.Data {
+	for _, responseItem := range responseData {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}

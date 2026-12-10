@@ -31,6 +31,7 @@ type SunoSong struct {
 	ID                string       `json:"id"`
 	VideoURL          string       `json:"video_url"`
 	AudioURL          string       `json:"audio_url"`
+	CosURL            string       `json:"cos_url,omitempty"`
 	ImageURL          string       `json:"image_url"`
 	ImageLargeURL     string       `json:"image_large_url"`
 	MajorModelVersion string       `json:"major_model_version"`
