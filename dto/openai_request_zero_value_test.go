@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 )
@@ -84,6 +85,10 @@ func TestGeneralOpenAIRequestGetSystemRoleName(t *testing.T) {
 		{name: "o1 mini stays system", model: "o1-mini", want: "system"},
 		{name: "o1 preview stays system", model: "o1-preview", want: "system"},
 		{name: "gpt 5 uses developer", model: "gpt-5", want: "developer"},
+		{name: "gpt 6 astra uses developer", model: "gpt-6-astra", want: "developer"},
+		{name: "gpt 6.2 astra uses developer", model: "gpt-6.2-astra", want: "developer"},
+		{name: "gpt 6.2 sol uses developer", model: "gpt-6.2-sol", want: "developer"},
+		{name: "gpt 4o stays system", model: "gpt-4o", want: "system"},
 		{name: "omni is not o series", model: "omni-moderation-latest", want: "system"},
 	}
 
@@ -92,6 +97,36 @@ func TestGeneralOpenAIRequestGetSystemRoleName(t *testing.T) {
 			req := GeneralOpenAIRequest{Model: tt.model}
 
 			require.Equal(t, tt.want, req.GetSystemRoleName())
+		})
+	}
+}
+
+func TestGetOpenAIChatCapabilities(t *testing.T) {
+	tests := []struct {
+		model        string
+		effort       string
+		wantMaxComp  bool
+		wantDevRole  bool
+		wantSampling bool
+	}{
+		{model: "gpt-4o", wantMaxComp: false, wantDevRole: false, wantSampling: true},
+		{model: "gpt-5.2", effort: "", wantMaxComp: true, wantDevRole: true, wantSampling: true},
+		{model: "gpt-5.2", effort: "high", wantMaxComp: true, wantDevRole: true, wantSampling: false},
+		{model: "gpt-6-astra", effort: "", wantMaxComp: true, wantDevRole: true, wantSampling: false},
+		{model: "gpt-6-luna", effort: "none", wantMaxComp: true, wantDevRole: true, wantSampling: true},
+		{model: "gpt-6.1-terra", effort: "", wantMaxComp: true, wantDevRole: true, wantSampling: false},
+		{model: "gpt-6.1-terra", effort: "none", wantMaxComp: true, wantDevRole: true, wantSampling: true},
+		{model: "gpt-6.2-astra", effort: "none", wantMaxComp: true, wantDevRole: true, wantSampling: false},
+		{model: "gpt-6.2-sol", effort: "", wantMaxComp: true, wantDevRole: true, wantSampling: false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.model+"_"+tc.effort, func(t *testing.T) {
+			got := GetOpenAIChatCapabilities(tc.model, tc.effort)
+			assert.Equal(t, tc.wantMaxComp, got.UseMaxCompletionTokens)
+			assert.Equal(t, tc.wantDevRole, got.UseDeveloperRole)
+			assert.Equal(t, tc.wantSampling, got.SupportsTemperature)
+			assert.Equal(t, tc.wantSampling, got.SupportsTopP)
+			assert.Equal(t, tc.wantSampling, got.SupportsLogProbs)
 		})
 	}
 }

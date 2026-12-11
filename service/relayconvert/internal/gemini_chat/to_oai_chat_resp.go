@@ -37,25 +37,27 @@ func UsageFromGeminiMetadata(metadata *dto.GeminiUsageMetadata, fallbackPromptTo
 	usage.PromptTokensDetails.CachedTokens = metadata.CachedContentTokenCount
 
 	for _, detail := range metadata.PromptTokensDetails {
-		if detail.Modality == "AUDIO" {
+		switch strings.ToUpper(strings.TrimSpace(detail.Modality)) {
+		case "AUDIO":
 			usage.PromptTokensDetails.AudioTokens += detail.TokenCount
-		} else if detail.Modality == "IMAGE" {
+		case "IMAGE":
 			usage.PromptTokensDetails.ImageTokens += detail.TokenCount
-		} else if detail.Modality == "TEXT" {
+		case "TEXT":
 			usage.PromptTokensDetails.TextTokens += detail.TokenCount
 		}
 	}
 	for _, detail := range metadata.ToolUsePromptTokensDetails {
-		if detail.Modality == "AUDIO" {
+		switch strings.ToUpper(strings.TrimSpace(detail.Modality)) {
+		case "AUDIO":
 			usage.PromptTokensDetails.AudioTokens += detail.TokenCount
-		} else if detail.Modality == "IMAGE" {
+		case "IMAGE":
 			usage.PromptTokensDetails.ImageTokens += detail.TokenCount
-		} else if detail.Modality == "TEXT" {
+		case "TEXT":
 			usage.PromptTokensDetails.TextTokens += detail.TokenCount
 		}
 	}
 	for _, detail := range metadata.CandidatesTokensDetails {
-		switch detail.Modality {
+		switch strings.ToUpper(strings.TrimSpace(detail.Modality)) {
 		case "IMAGE":
 			usage.CompletionTokenDetails.ImageTokens += detail.TokenCount
 		case "AUDIO":
@@ -211,9 +213,8 @@ func StreamResponseGeminiChat2OpenAI(geminiResponse *dto.GeminiChatResponse) (*d
 			}
 			appended++
 		}
-		isTools := false
 		isThought := false
-		if candidate.FinishReason != nil {
+		if candidate.FinishReason != nil && *candidate.FinishReason != "" && *candidate.FinishReason != "FINISH_REASON_UNSPECIFIED" {
 			switch *candidate.FinishReason {
 			case "STOP":
 				choice.FinishReason = &constant.FinishReasonStop
@@ -236,7 +237,6 @@ func StreamResponseGeminiChat2OpenAI(geminiResponse *dto.GeminiChatResponse) (*d
 					content.WriteByte(')')
 				}
 			} else if part.FunctionCall != nil {
-				isTools = true
 				if call := geminiResponseToolCall(&part); call != nil {
 					call.SetIndex(len(choice.Delta.ToolCalls))
 					choice.Delta.ToolCalls = append(choice.Delta.ToolCalls, *call)
@@ -265,12 +265,11 @@ func StreamResponseGeminiChat2OpenAI(geminiResponse *dto.GeminiChatResponse) (*d
 			}
 		}
 		if isThought {
-			choice.Delta.SetReasoningContent(content.String())
-		} else {
+			if content.Len() > 0 {
+				choice.Delta.SetReasoningContent(content.String())
+			}
+		} else if content.Len() > 0 {
 			choice.Delta.SetContentString(content.String())
-		}
-		if isTools {
-			choice.FinishReason = &constant.FinishReasonToolCalls
 		}
 		choices = append(choices, choice)
 	}

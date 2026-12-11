@@ -162,7 +162,7 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 				sr.Error(err)
 			}
 		}
-	})
+	}, helper.WithFirstResponsePredicate(hasOpenAIStreamOutput))
 	if strings.TrimSpace(responseTextBuilder.String()) != "" || toolCount > 0 {
 		info.MarkMeaningfulOutput()
 	}

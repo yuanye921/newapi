@@ -210,7 +210,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
         aria-hidden='true'
         className='pointer-events-none absolute inset-x-8 top-0 h-px bg-gradient-to-r from-transparent via-indigo-400/25 to-transparent transition-all duration-300 group-hover:via-violet-400/75'
       />
-      {/* Header: icon + name + price + actions */}
+      {/* Header: icon + name + price + copy */}
       <div className='flex items-start justify-between gap-2.5 sm:gap-3'>
         <div className='flex min-w-0 items-start gap-2.5 sm:gap-3'>
           <div className='prophet-inner-panel flex size-9 shrink-0 items-center justify-center rounded-lg sm:size-10 sm:rounded-xl'>
@@ -230,24 +230,14 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
           </div>
         </div>
 
-        <div className='flex shrink-0 items-center gap-1.5'>
-          <button
-            type='button'
-            onClick={props.onClick}
-            className='border-border/70 bg-background/60 text-muted-foreground hover:border-primary/35 hover:bg-primary/8 hover:text-foreground dark:bg-background/40 inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-xs transition-colors sm:px-2.5 sm:py-1.5'
-          >
-            {t('Details')}
-            <ChevronRight className='size-3.5' />
-          </button>
-          <button
-            type='button'
-            onClick={handleCopy}
-            className='border-border/70 bg-background/60 text-muted-foreground hover:border-primary/35 hover:bg-primary/8 hover:text-foreground dark:bg-background/40 rounded-lg border p-1.5 transition-colors'
-            title={t('Copy')}
-          >
-            <Copy className='size-3.5' />
-          </button>
-        </div>
+        <button
+          type='button'
+          onClick={handleCopy}
+          className='border-border/70 bg-background/60 text-muted-foreground hover:border-primary/35 hover:bg-primary/8 hover:text-foreground dark:bg-background/40 shrink-0 rounded-lg border p-1.5 transition-colors'
+          title={t('Copy')}
+        >
+          <Copy className='size-3.5' />
+        </button>
       </div>
 
       {/* Description */}
@@ -255,11 +245,11 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
         {props.model.description || t('No description available.')}
       </p>
 
-      {/* Footer: left metadata and right performance summary share row alignment */}
-      <div className='mt-2 grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-2 gap-y-1 sm:mt-4'>
+      {/* Metadata tags row */}
+      <div className='mt-2.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 sm:mt-3.5'>
         <div className='flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1'>
           {primaryGroup && (
-            <span className='text-muted-foreground text-sm font-medium'>
+            <span className='text-muted-foreground text-xs font-medium sm:text-[13px]'>
               {primaryGroup}
             </span>
           )}
@@ -267,23 +257,32 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
           <DailyLimitStatus model={props.model} />
           <EmptyResponseCompensationStatus model={props.model} />
         </div>
-        <ModelPerfBadge perf={props.perf} className='row-span-2 self-start' />
 
-        <div className='flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-0.5 sm:gap-x-3 sm:gap-y-1'>
+        <div className='flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-xs'>
           {bottomTags.map((item) => (
-            <span key={item} className='text-muted-foreground/70 text-xs'>
+            <span key={item} className='text-muted-foreground/75'>
               {item}
             </span>
           ))}
-          <span className='text-muted-foreground/50 text-xs'>
-            {displayedPriceUnit}
-          </span>
+          <span className='text-muted-foreground/50'>{displayedPriceUnit}</span>
           {hiddenCount > 0 && (
-            <span className='text-muted-foreground/40 text-xs'>
-              +{hiddenCount}
-            </span>
+            <span className='text-muted-foreground/40'>+{hiddenCount}</span>
           )}
         </div>
+      </div>
+
+      {/* Monitoring Timeline Strip + Details CTA */}
+      <div className='mt-3 flex items-end justify-between gap-2 border-t border-indigo-500/12 pt-3 dark:border-white/[0.08]'>
+        <ModelPerfBadge perf={props.perf} />
+
+        <button
+          type='button'
+          onClick={props.onClick}
+          className='text-foreground/85 hover:text-primary inline-flex shrink-0 items-center gap-0.5 py-0.5 text-xs font-semibold transition-colors dark:hover:text-amber-300'
+        >
+          <span>{t('Details')}</span>
+          <ChevronRight className='size-3.5' />
+        </button>
       </div>
     </div>
   )

@@ -17,6 +17,7 @@ type ClaudeResponseInfo struct {
 	Created      int64
 	Model        string
 	ResponseText strings.Builder
+	ToolUseCount int
 	Usage        *dto.Usage
 	Done         bool
 }
@@ -337,6 +338,13 @@ func claudeBillingUsageFromSemanticUsage(usage *dto.Usage) *dto.BillingUsage {
 	return dto.NewClaudeMessagesBillingUsage(claudeUsage)
 }
 
+func FinalizeClaudeStreamBillingUsage(claudeInfo *ClaudeResponseInfo) {
+	if claudeInfo == nil || claudeInfo.Usage == nil {
+		return
+	}
+	claudeInfo.Usage.BillingUsage = claudeBillingUsageFromSemanticUsage(claudeInfo.Usage)
+}
+
 func PatchClaudeMessageDeltaUsageData(data string, usage *dto.ClaudeUsage) string {
 	if data == "" || usage == nil {
 		return data
@@ -402,6 +410,9 @@ func FormatClaudeResponseInfo(claudeResponse *dto.ClaudeResponse, oaiResponse *d
 			if thinking := claudeThinkingDelta(claudeResponse.Delta); thinking != nil {
 				claudeInfo.ResponseText.WriteString(*thinking)
 			}
+			if partialJSON := claudePartialJSONDelta(claudeResponse.Delta); partialJSON != "" {
+				claudeInfo.ResponseText.WriteString(partialJSON)
+			}
 		}
 	} else if claudeResponse.Type == "message_delta" {
 		if claudeResponse.Usage != nil {
@@ -430,6 +441,17 @@ func FormatClaudeResponseInfo(claudeResponse *dto.ClaudeResponse, oaiResponse *d
 
 		claudeInfo.Done = true
 	} else if claudeResponse.Type == "content_block_start" {
+		if claudeResponse.ContentBlock != nil {
+			if claudeResponse.ContentBlock.Text != nil && *claudeResponse.ContentBlock.Text != "" {
+				claudeInfo.ResponseText.WriteString(*claudeResponse.ContentBlock.Text)
+			}
+			if claudeResponse.ContentBlock.Type == "tool_use" {
+				claudeInfo.ToolUseCount++
+				if claudeResponse.ContentBlock.Name != "" {
+					claudeInfo.ResponseText.WriteString(claudeResponse.ContentBlock.Name)
+				}
+			}
+		}
 	} else {
 		return false
 	}

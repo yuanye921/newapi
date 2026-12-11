@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
@@ -23,40 +22,75 @@ func commonPointer[T any](value T) *T {
 	return &value
 }
 
-func TestClaudeStreamHandlerSettlesUsageReceivedBeforeUpstreamError(t *testing.T) {
+func TestClaudeStreamErrorRetriesOnlyBeforeTheClientGotEvents(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	oldStreamingTimeout := constant.StreamingTimeout
-	constant.StreamingTimeout = 300
+	constant.StreamingTimeout = 30
 	t.Cleanup(func() { constant.StreamingTimeout = oldStreamingTimeout })
-	recorder := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(recorder)
-	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
-	c.Set(common.RequestIdKey, "claude-billed-empty-test")
 
-	streamBody := strings.Join([]string{
-		`data: {"type":"message_start","message":{"id":"msg_billed","type":"message","role":"assistant","model":"claude-opus-4-6","content":[],"usage":{"input_tokens":100383,"output_tokens":0}}}`,
-		"",
-		`data: {"type":"error","error":{"type":"api_error","message":"upstream error"}}`,
-		"",
-	}, "\n")
-	info := &relaycommon.RelayInfo{
-		IsStream:    true,
-		RelayFormat: types.RelayFormatClaude,
-		DisablePing: true,
-		ChannelMeta: &relaycommon.ChannelMeta{UpstreamModelName: "claude-opus-4-6"},
+	start := `{"type":"message_start","message":{"id":"msg_1","model":"claude-opus-4-6","usage":{"input_tokens":1000,"output_tokens":1}}}`
+	thinking := `{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"hello"}}`
+	overloaded := `{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}`
+
+	for _, tc := range []struct {
+		name       string
+		format     types.RelayFormat
+		events     []string
+		wantErr    bool
+		wantRetry  bool
+		wantInput  int
+		wantOutput int
+		wantBody   []string
+	}{
+		{name: "error before any event may retry", format: types.RelayFormatClaude, events: []string{overloaded}, wantErr: true, wantRetry: true},
+		{name: "error after message_start ends the stream unbilled", format: types.RelayFormatClaude, events: []string{start, overloaded}, wantErr: true, wantRetry: false},
+		{name: "error after output reaches the client and bills it", format: types.RelayFormatClaude, events: []string{start, thinking, overloaded}, wantInput: 1000, wantOutput: 2, wantBody: []string{"event: error\n", `"type":"overloaded_error"`}},
+		{name: "converted chat stream gets the error and bills the output", format: types.RelayFormatOpenAI, events: []string{start, thinking, overloaded}, wantInput: 1000, wantOutput: 2, wantBody: []string{`"error":`, `"overloaded_error"`, "data: [DONE]"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+			info := &relaycommon.RelayInfo{
+				IsStream:    true,
+				RelayFormat: tc.format,
+				DisablePing: true,
+				ChannelMeta: &relaycommon.ChannelMeta{UpstreamModelName: "claude-opus-4-6"},
+			}
+			info.SetEstimatePromptTokens(1200)
+			var body strings.Builder
+			for _, event := range tc.events {
+				body.WriteString("data: " + event + "\n\n")
+			}
+			resp := &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+				Body:       io.NopCloser(bytes.NewBufferString(body.String())),
+			}
+
+			usage, apiErr := ClaudeStreamHandler(c, resp, info)
+
+			if tc.wantErr {
+				require.NotNil(t, apiErr)
+				assert.Nil(t, usage, "a failure without output is refunded")
+				assert.Equal(t, tc.wantRetry, !types.IsSkipRetryError(apiErr))
+				assert.NotContains(t, recorder.Body.String(), "Overloaded", "the relay sends the error once")
+				return
+			}
+			require.Nil(t, apiErr)
+			require.NotNil(t, usage)
+			for _, want := range tc.wantBody {
+				assert.Contains(t, recorder.Body.String(), want)
+			}
+			assert.Equal(t, 1, strings.Count(recorder.Body.String(), tc.wantBody[0]), "the failure is sent once")
+			assert.True(t, info.HasResponseFailed())
+			assert.Equal(t, tc.wantInput, usage.PromptTokens)
+			assert.Equal(t, tc.wantOutput, usage.CompletionTokens)
+			require.NotNil(t, usage.BillingUsage)
+			require.NotNil(t, usage.BillingUsage.ClaudeUsage)
+			assert.Equal(t, tc.wantOutput, usage.BillingUsage.ClaudeUsage.OutputTokens, "settlement must bill the delivered output")
+		})
 	}
-
-	usage, newAPIError := ClaudeStreamHandler(c, &http.Response{
-		StatusCode: http.StatusOK,
-		Body:       io.NopCloser(bytes.NewBufferString(streamBody)),
-	}, info)
-
-	require.Nil(t, newAPIError)
-	require.NotNil(t, usage)
-	assert.Equal(t, 100383, usage.PromptTokens)
-	assert.Zero(t, usage.CompletionTokens)
-	assert.True(t, info.HasResponseFailed())
-	assert.NotNil(t, usage.BillingUsage)
 }
 
 func TestClaudeStreamHandlerRefundsErrorBeforeUpstreamUsage(t *testing.T) {

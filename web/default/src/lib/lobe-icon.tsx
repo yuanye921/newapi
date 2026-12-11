@@ -162,3 +162,262 @@ export function getLobeIcon(
 
   return <IconComponent {...props} />
 }
+
+export interface ResolvedModelProvider {
+  icon: string
+  label: string
+  vendorName: string
+  vendorIcon: string
+}
+
+/**
+ * Infer provider & LobeHub icon key from a model ID when explicit DB metadata is absent.
+ */
+export function resolveModelProvider(
+  modelName: string | undefined | null
+): ResolvedModelProvider | null {
+  if (!modelName) return null
+  const model = modelName.toLowerCase().trim()
+  if (!model) return null
+
+  const hasAny = (keywords: string[]) =>
+    keywords.some((keyword) => model.includes(keyword))
+
+  if (hasAny(['nano-banana', 'nanobanana'])) {
+    return {
+      icon: 'NanoBanana.Color',
+      label: 'NanoBanana',
+      vendorName: 'Google',
+      vendorIcon: 'Gemini.Color',
+    }
+  }
+  if (hasAny(['minimax', 'abab', 'hailuo'])) {
+    return {
+      icon: 'Minimax.Color',
+      label: 'MiniMax',
+      vendorName: 'MiniMax',
+      vendorIcon: 'Minimax.Color',
+    }
+  }
+  if (hasAny(['mimo-', 'mimo_', 'xiaomi'])) {
+    return {
+      icon: 'XiaomiMiMo',
+      label: 'MiMo',
+      vendorName: '小米',
+      vendorIcon: 'XiaomiMiMo',
+    }
+  }
+  if (hasAny(['seedream', 'seedance', 'sd-2.', 'doubao', 'volcengine'])) {
+    return {
+      icon: 'Doubao.Color',
+      label: 'Doubao',
+      vendorName: '字节跳动',
+      vendorIcon: 'Doubao.Color',
+    }
+  }
+  if (hasAny(['suno', 'chirp-'])) {
+    return {
+      icon: 'Suno',
+      label: 'Suno',
+      vendorName: 'Suno',
+      vendorIcon: 'Suno',
+    }
+  }
+  if (hasAny(['jimeng'])) {
+    return {
+      icon: 'Jimeng.Color',
+      label: 'Jimeng',
+      vendorName: '即梦',
+      vendorIcon: 'Jimeng.Color',
+    }
+  }
+  if (hasAny(['kling'])) {
+    return {
+      icon: 'Kling.Color',
+      label: 'Kling',
+      vendorName: '快手',
+      vendorIcon: 'Kling.Color',
+    }
+  }
+  if (hasAny(['vidu'])) {
+    return {
+      icon: 'Vidu',
+      label: 'Vidu',
+      vendorName: 'Vidu',
+      vendorIcon: 'Vidu',
+    }
+  }
+  if (
+    hasAny([
+      'gpt-',
+      'chatgpt-',
+      'text-embedding-',
+      'omni-moderation',
+      'dall-e',
+      'whisper',
+      'tts-',
+    ]) ||
+    /\bo[134](?:-|$)/.test(model)
+  ) {
+    return {
+      icon: 'OpenAI.Color',
+      label: 'OpenAI',
+      vendorName: 'OpenAI',
+      vendorIcon: 'OpenAI',
+    }
+  }
+  if (hasAny(['claude-', 'anthropic'])) {
+    return {
+      icon: 'Claude.Color',
+      label: 'Claude',
+      vendorName: 'Anthropic',
+      vendorIcon: 'Claude.Color',
+    }
+  }
+  if (hasAny(['gemini-', 'gemma-', 'learnlm-'])) {
+    return {
+      icon: 'Gemini.Color',
+      label: 'Gemini',
+      vendorName: 'Google',
+      vendorIcon: 'Gemini.Color',
+    }
+  }
+  if (hasAny(['grok-', 'xai-'])) {
+    return {
+      icon: 'Grok.Color',
+      label: 'Grok',
+      vendorName: 'xAI',
+      vendorIcon: 'XAI',
+    }
+  }
+  if (hasAny(['deepseek-'])) {
+    return {
+      icon: 'DeepSeek.Color',
+      label: 'DeepSeek',
+      vendorName: 'DeepSeek',
+      vendorIcon: 'DeepSeek.Color',
+    }
+  }
+  if (hasAny(['qwen', 'qwq-'])) {
+    return {
+      icon: 'Qwen.Color',
+      label: 'Qwen',
+      vendorName: '阿里巴巴',
+      vendorIcon: 'Qwen.Color',
+    }
+  }
+  if (hasAny(['moonshot-', 'kimi-'])) {
+    return {
+      icon: 'Moonshot.Color',
+      label: 'Moonshot',
+      vendorName: 'Moonshot',
+      vendorIcon: 'Moonshot',
+    }
+  }
+  if (hasAny(['glm-', 'chatglm', 'cogview', 'cogvideo'])) {
+    return {
+      icon: 'Zhipu.Color',
+      label: 'Zhipu',
+      vendorName: '智谱',
+      vendorIcon: 'Zhipu.Color',
+    }
+  }
+  if (hasAny(['ernie'])) {
+    return {
+      icon: 'Wenxin.Color',
+      label: 'Baidu',
+      vendorName: '百度',
+      vendorIcon: 'Wenxin.Color',
+    }
+  }
+  if (hasAny(['spark'])) {
+    return {
+      icon: 'Spark.Color',
+      label: 'iFlyTek',
+      vendorName: '讯飞',
+      vendorIcon: 'Spark.Color',
+    }
+  }
+  if (hasAny(['hunyuan'])) {
+    return {
+      icon: 'Hunyuan.Color',
+      label: 'Tencent',
+      vendorName: '腾讯',
+      vendorIcon: 'Hunyuan.Color',
+    }
+  }
+  if (hasAny(['baichuan'])) {
+    return {
+      icon: 'Baichuan.Color',
+      label: 'Baichuan',
+      vendorName: '百川',
+      vendorIcon: 'Baichuan.Color',
+    }
+  }
+  if (hasAny(['internlm'])) {
+    return {
+      icon: 'InternLM.Color',
+      label: 'InternLM',
+      vendorName: '书生浦语',
+      vendorIcon: 'InternLM.Color',
+    }
+  }
+  if (hasAny(['step-'])) {
+    return {
+      icon: 'Stepfun.Color',
+      label: 'StepFun',
+      vendorName: '阶跃星辰',
+      vendorIcon: 'Stepfun.Color',
+    }
+  }
+  if (hasAny(['01-ai', 'yi-'])) {
+    return {
+      icon: 'Yi.Color',
+      label: 'Yi',
+      vendorName: '零一万物',
+      vendorIcon: 'Yi.Color',
+    }
+  }
+  if (hasAny(['mistral-', 'mixtral-'])) {
+    return {
+      icon: 'Mistral.Color',
+      label: 'Mistral',
+      vendorName: 'Mistral',
+      vendorIcon: 'Mistral.Color',
+    }
+  }
+  if (hasAny(['llama-', 'meta-'])) {
+    return {
+      icon: 'Meta.Color',
+      label: 'Meta',
+      vendorName: 'Meta',
+      vendorIcon: 'Ollama',
+    }
+  }
+  if (hasAny(['command-', 'cohere-'])) {
+    return {
+      icon: 'Cohere.Color',
+      label: 'Cohere',
+      vendorName: 'Cohere',
+      vendorIcon: 'Cohere.Color',
+    }
+  }
+  if (hasAny(['midjourney', 'mj_'])) {
+    return {
+      icon: 'Midjourney',
+      label: 'Midjourney',
+      vendorName: 'Midjourney',
+      vendorIcon: 'Midjourney',
+    }
+  }
+  if (hasAny(['flux'])) {
+    return {
+      icon: 'Flux',
+      label: 'Flux',
+      vendorName: 'Flux',
+      vendorIcon: 'Flux',
+    }
+  }
+
+  return null
+}

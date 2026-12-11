@@ -20,8 +20,10 @@ import { useQuery } from '@tanstack/react-query'
 import { useMemo } from 'react'
 
 import { useStatus } from '@/hooks/use-status'
+import { resolveModelProvider } from '@/lib/lobe-icon'
 
 import { getPricing } from '../api'
+import type { PricingVendor } from '../types'
 
 export function usePricingData() {
   const { status } = useStatus()
@@ -43,33 +45,70 @@ export function usePricingData() {
     [status?.usd_exchange_rate, priceRate]
   )
 
-  const models = useMemo(() => {
-    if (!data?.data || !data?.vendors) return []
+  const { models, vendors } = useMemo(() => {
+    if (!data?.data || !data?.vendors) {
+      return { models: [], vendors: data?.vendors ?? [] }
+    }
 
     const vendorMap = new Map(data.vendors.map((v) => [v.id, v]))
+    const vendorByName = new Map(data.vendors.map((v) => [v.name, v]))
+    const extraVendors = new Map<string, PricingVendor>()
+    let syntheticVendorId = -1
 
-    return data.data.map((model) => {
-      const vendor = model.vendor_id
+    const enrichedModels = data.data.map((model) => {
+      const dbVendor = model.vendor_id
         ? vendorMap.get(model.vendor_id)
         : undefined
+      const inferred = resolveModelProvider(model.model_name)
+      const matchedVendor =
+        dbVendor ||
+        (inferred ? vendorByName.get(inferred.vendorName) : undefined)
+
+      if (!matchedVendor && inferred && !extraVendors.has(inferred.vendorName)) {
+        extraVendors.set(inferred.vendorName, {
+          id: syntheticVendorId--,
+          name: inferred.vendorName,
+          icon: inferred.vendorIcon,
+        })
+      }
+
+      const vendorName = matchedVendor?.name || inferred?.vendorName
+      const vendorIcon = matchedVendor?.icon || inferred?.vendorIcon
+      let resolvedModelIcon = model.icon
+      if (!resolvedModelIcon && inferred) {
+        if (inferred.icon !== inferred.vendorIcon || !vendorIcon) {
+          resolvedModelIcon = inferred.icon
+        }
+      }
+
       return {
         ...model,
         key: model.model_name,
-        vendor_name: vendor?.name,
-        vendor_icon: vendor?.icon,
-        vendor_description: vendor?.description,
+        icon: resolvedModelIcon,
+        vendor_name: vendorName,
+        vendor_icon: vendorIcon,
+        vendor_description: matchedVendor?.description,
         group_ratio: data.group_ratio,
       }
     })
+
+    return {
+      models: enrichedModels,
+      vendors:
+        extraVendors.size > 0
+          ? [...data.vendors, ...extraVendors.values()]
+          : data.vendors,
+    }
   }, [data])
 
   return {
     models,
-    vendors: data?.vendors ?? [],
+    vendors,
     groupRatio: data?.group_ratio ?? {},
     usableGroup: data?.usable_group ?? {},
     endpointMap: data?.supported_endpoint ?? {},
     autoGroups: data?.auto_groups ?? [],
+    modelOrder: data?.model_order,
     isLoading,
     error,
     refetch,

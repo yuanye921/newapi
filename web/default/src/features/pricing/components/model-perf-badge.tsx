@@ -19,7 +19,10 @@ For commercial licensing, please contact support@quantumnous.com
 import { memo } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { getSuccessRateDotClass } from '@/features/performance-metrics/lib/format'
+import {
+  getSuccessRateDotClass,
+  getSuccessRateTextClass,
+} from '@/features/performance-metrics/lib/format'
 import { cn } from '@/lib/utils'
 
 export type ModelPerfBadgeData = {
@@ -33,91 +36,123 @@ export interface ModelPerfBadgeProps extends React.HTMLAttributes<HTMLDivElement
   perf: ModelPerfBadgeData | undefined
 }
 
-function formatCompactNumber(value: number): string {
-  if (!Number.isFinite(value) || value <= 0) return '—'
-  return value > 1 ? String(Math.round(value)) : value.toFixed(1)
+const TIMELINE_SLOTS = [
+  0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17,
+] as const
+
+function formatCardUptime(pct: number): string {
+  if (!Number.isFinite(pct)) return '—'
+  if (pct >= 100) return '100%'
+  return `${pct.toFixed(2)}%`
 }
 
-function formatCompactLatency(ms: number): string {
+function formatCardLatency(ms: number): string {
   if (!Number.isFinite(ms) || ms <= 0) return '—'
-  if (ms >= 1_000) return `${formatCompactNumber(ms / 1_000)}s`
-  return `${formatCompactNumber(ms)}ms`
+  if (ms >= 1_000) return `${(ms / 1_000).toFixed(2)}s`
+  return `${Math.round(ms)}ms`
 }
 
-function formatCompactThroughput(tps: number): string {
+function formatCardThroughput(tps: number): string {
   if (!Number.isFinite(tps) || tps <= 0) return '—'
-  if (tps >= 1_000) return `${formatCompactNumber(tps / 1_000)}Kt`
-  return `${formatCompactNumber(tps)}t`
+  if (tps >= 1_000) return `${(tps / 1_000).toFixed(1)}Kt/s`
+  return `${tps.toFixed(1)}t/s`
 }
 
 export const ModelPerfBadge = memo(function ModelPerfBadge(
   props: ModelPerfBadgeProps
 ) {
   const { t } = useTranslation()
-
-  if (!props.perf) {
-    return null
-  }
-
-  const { avg_latency_ms, avg_tps, success_rate } = props.perf
+  const perf = props.perf
+  const hasPerf = Boolean(perf)
 
   const recentRates =
-    props.perf.recent_success_rates?.filter((rate) => Number.isFinite(rate)) ??
-    []
-  const statusRates =
-    recentRates.length > 0 ? recentRates.slice(-3) : [success_rate]
-  const statusBars = [
-    ...Array(Math.max(0, 3 - statusRates.length)).fill(null),
-    ...statusRates,
-  ].slice(-3)
+    perf?.recent_success_rates?.filter((rate) => Number.isFinite(rate)) ?? []
+  let activeRates: number[] = []
+  if (recentRates.length > 0) {
+    activeRates = recentRates.slice(-TIMELINE_SLOTS.length)
+  } else if (perf && Number.isFinite(perf.success_rate)) {
+    activeRates = [perf.success_rate]
+  }
+  const emptyLeadingCount = Math.max(
+    0,
+    TIMELINE_SLOTS.length - activeRates.length
+  )
+
+  const uptimeTooltip =
+    perf && Number.isFinite(perf.success_rate)
+      ? `${t('Success rate')}: ${perf.success_rate.toFixed(2)}%`
+      : t('Performance data is not yet available for this model.')
 
   return (
     <div
       className={cn(
-        'hidden w-[132px] grid-cols-[38px_48px_30px] gap-x-2 text-right tabular-nums min-[460px]:grid',
+        'flex min-w-0 flex-wrap items-end gap-x-3.5 gap-y-1.5 tabular-nums sm:gap-x-4',
         props.className
       )}
     >
+      <div title={uptimeTooltip} className='shrink-0'>
+        <div className='flex items-baseline justify-between gap-2 text-[11px] leading-4'>
+          <span className='text-muted-foreground/75'>{t('Status short')}</span>
+          <span
+            className={cn(
+              'font-mono text-[11px] font-medium',
+              perf && Number.isFinite(perf.success_rate)
+                ? getSuccessRateTextClass(perf.success_rate)
+                : 'text-muted-foreground/50'
+            )}
+          >
+            {perf ? formatCardUptime(perf.success_rate) : '—'}
+          </span>
+        </div>
+        <div
+          role='img'
+          aria-label={uptimeTooltip}
+          className='mt-1 flex h-3.5 items-center gap-[2px]'
+        >
+          {TIMELINE_SLOTS.map((slot) => {
+            const rateIndex = slot - emptyLeadingCount
+            const rate = rateIndex >= 0 ? activeRates[rateIndex] : undefined
+            const barClass =
+              rate === undefined
+                ? 'bg-slate-400/20 dark:bg-white/[0.1]'
+                : getSuccessRateDotClass(rate)
+
+            return (
+              <span
+                key={slot}
+                aria-hidden='true'
+                className={cn('h-3.5 w-[3px] rounded-[1.5px]', barClass)}
+              />
+            )
+          })}
+        </div>
+      </div>
+
       <div title={t('Average latency')} className='min-w-0'>
-        <div className='text-muted-foreground/55 text-[10px] leading-4'>
+        <div className='text-muted-foreground/75 text-[11px] leading-4'>
           {t('Latency short')}
         </div>
-        <div className='text-muted-foreground/80 font-mono text-xs leading-4 whitespace-nowrap'>
-          {formatCompactLatency(avg_latency_ms)}
+        <div
+          className={cn(
+            'mt-1 font-mono text-xs leading-3.5 font-semibold whitespace-nowrap',
+            hasPerf ? 'text-foreground' : 'text-muted-foreground/50'
+          )}
+        >
+          {perf ? formatCardLatency(perf.avg_latency_ms) : '—'}
         </div>
       </div>
+
       <div title={t('Throughput')} className='min-w-0'>
-        <div className='text-muted-foreground/55 truncate text-[10px] leading-4'>
+        <div className='text-muted-foreground/75 text-[11px] leading-4'>
           {t('Throughput short')}
         </div>
-        <div className='text-muted-foreground/80 font-mono text-xs leading-4 whitespace-nowrap'>
-          {formatCompactThroughput(avg_tps)}
-        </div>
-      </div>
-      <div
-        title={`${t('Success rate')}: ${success_rate.toFixed(1)}%`}
-        className='min-w-0'
-      >
-        <div className='text-muted-foreground/55 truncate text-[10px] leading-4'>
-          {t('Status short')}
-        </div>
-        <div className='flex h-4 items-center justify-end gap-0.5'>
-          {statusBars.map((rate, index) => (
-            <span
-              key={`${index}-${rate ?? 'empty'}`}
-              className={cn(
-                'w-1 rounded-full',
-                index === 0 && 'h-2',
-                index === 1 && 'h-2.5',
-                index === 2 && 'h-3',
-                rate == null
-                  ? index === 0
-                    ? 'bg-muted-foreground/10'
-                    : 'bg-muted-foreground/15'
-                  : getSuccessRateDotClass(rate)
-              )}
-            />
-          ))}
+        <div
+          className={cn(
+            'mt-1 font-mono text-xs leading-3.5 font-semibold whitespace-nowrap',
+            hasPerf ? 'text-foreground' : 'text-muted-foreground/50'
+          )}
+        >
+          {perf ? formatCardThroughput(perf.avg_tps) : '—'}
         </div>
       </div>
     </div>

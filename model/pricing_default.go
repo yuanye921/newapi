@@ -4,37 +4,71 @@ import (
 	"strings"
 )
 
-// 简化的供应商映射规则
-var defaultVendorRules = map[string]string{
-	"gpt":      "OpenAI",
-	"dall-e":   "OpenAI",
-	"whisper":  "OpenAI",
-	"o1":       "OpenAI",
-	"o3":       "OpenAI",
-	"claude":   "Anthropic",
-	"gemini":   "Google",
-	"moonshot": "Moonshot",
-	"kimi":     "Moonshot",
-	"chatglm":  "智谱",
-	"glm-":     "智谱",
-	"qwen":     "阿里巴巴",
-	"deepseek": "DeepSeek",
-	"abab":     "MiniMax",
-	"ernie":    "百度",
-	"spark":    "讯飞",
-	"hunyuan":  "腾讯",
-	"command":  "Cohere",
-	"@cf/":     "Cloudflare",
-	"360":      "360",
-	"yi":       "零一万物",
-	"jina":     "Jina",
-	"mistral":  "Mistral",
-	"grok":     "xAI",
-	"llama":    "Meta",
-	"doubao":   "字节跳动",
-	"kling":    "快手",
-	"jimeng":   "即梦",
-	"vidu":     "Vidu",
+type defaultVendorRule struct {
+	pattern    string
+	vendorName string
+	modelIcon  string
+}
+
+// 有序的默认供应商与模型图标匹配规则（长前缀/具体规则优先，避免 map 随机遍历歧义）
+var defaultVendorRules = []defaultVendorRule{
+	{pattern: "nano-banana", vendorName: "Google", modelIcon: "NanoBanana.Color"},
+	{pattern: "nanobanana", vendorName: "Google", modelIcon: "NanoBanana.Color"},
+	{pattern: "minimax", vendorName: "MiniMax"},
+	{pattern: "abab", vendorName: "MiniMax"},
+	{pattern: "hailuo", vendorName: "MiniMax"},
+	{pattern: "mimo-", vendorName: "小米"},
+	{pattern: "mimo_", vendorName: "小米"},
+	{pattern: "xiaomi", vendorName: "小米"},
+	{pattern: "seedream", vendorName: "字节跳动"},
+	{pattern: "seedance", vendorName: "字节跳动"},
+	{pattern: "sd-2.", vendorName: "字节跳动"},
+	{pattern: "doubao", vendorName: "字节跳动"},
+	{pattern: "suno", vendorName: "Suno"},
+	{pattern: "chirp-", vendorName: "Suno"},
+	{pattern: "jimeng", vendorName: "即梦"},
+	{pattern: "kling", vendorName: "快手"},
+	{pattern: "vidu", vendorName: "Vidu"},
+	{pattern: "deepseek", vendorName: "DeepSeek"},
+	{pattern: "claude", vendorName: "Anthropic"},
+	{pattern: "gemini", vendorName: "Google"},
+	{pattern: "gemma", vendorName: "Google"},
+	{pattern: "learnlm", vendorName: "Google"},
+	{pattern: "moonshot", vendorName: "Moonshot"},
+	{pattern: "kimi", vendorName: "Moonshot"},
+	{pattern: "chatglm", vendorName: "智谱"},
+	{pattern: "glm-", vendorName: "智谱"},
+	{pattern: "cogview", vendorName: "智谱"},
+	{pattern: "cogvideo", vendorName: "智谱"},
+	{pattern: "qwen", vendorName: "阿里巴巴"},
+	{pattern: "qwq-", vendorName: "阿里巴巴"},
+	{pattern: "grok", vendorName: "xAI"},
+	{pattern: "dall-e", vendorName: "OpenAI"},
+	{pattern: "whisper", vendorName: "OpenAI"},
+	{pattern: "chatgpt", vendorName: "OpenAI"},
+	{pattern: "text-embedding", vendorName: "OpenAI"},
+	{pattern: "gpt", vendorName: "OpenAI"},
+	{pattern: "o1", vendorName: "OpenAI"},
+	{pattern: "o3", vendorName: "OpenAI"},
+	{pattern: "o4-", vendorName: "OpenAI"},
+	{pattern: "ernie", vendorName: "百度"},
+	{pattern: "spark", vendorName: "讯飞"},
+	{pattern: "hunyuan", vendorName: "腾讯"},
+	{pattern: "baichuan", vendorName: "百川"},
+	{pattern: "step-", vendorName: "阶跃星辰"},
+	{pattern: "internlm", vendorName: "书生浦语"},
+	{pattern: "command", vendorName: "Cohere"},
+	{pattern: "@cf/", vendorName: "Cloudflare"},
+	{pattern: "360", vendorName: "360"},
+	{pattern: "01-ai", vendorName: "零一万物"},
+	{pattern: "yi-", vendorName: "零一万物"},
+	{pattern: "jina", vendorName: "Jina"},
+	{pattern: "mistral", vendorName: "Mistral"},
+	{pattern: "mixtral", vendorName: "Mistral"},
+	{pattern: "llama", vendorName: "Meta"},
+	{pattern: "midjourney", vendorName: "Midjourney"},
+	{pattern: "mj_", vendorName: "Midjourney"},
+	{pattern: "flux", vendorName: "Flux"},
 }
 
 // 供应商默认图标映射
@@ -47,9 +81,16 @@ var defaultVendorIcons = map[string]string{
 	"阿里巴巴":       "Qwen.Color",
 	"DeepSeek":   "DeepSeek.Color",
 	"MiniMax":    "Minimax.Color",
+	"小米":         "XiaomiMiMo",
+	"Xiaomi":     "XiaomiMiMo",
+	"MiMo":       "XiaomiMiMo",
+	"Suno":       "Suno",
 	"百度":         "Wenxin.Color",
 	"讯飞":         "Spark.Color",
 	"腾讯":         "Hunyuan.Color",
+	"百川":         "Baichuan.Color",
+	"阶跃星辰":       "Stepfun.Color",
+	"书生浦语":       "InternLM.Color",
 	"Cohere":     "Cohere.Color",
 	"Cloudflare": "Cloudflare.Color",
 	"360":        "Ai360.Color",
@@ -62,32 +103,68 @@ var defaultVendorIcons = map[string]string{
 	"快手":         "Kling.Color",
 	"即梦":         "Jimeng.Color",
 	"Vidu":       "Vidu",
+	"Midjourney": "Midjourney",
+	"Flux":       "Flux",
 	"微软":         "AzureAI",
 	"Microsoft":  "AzureAI",
 	"Azure":      "AzureAI",
 }
 
-// initDefaultVendorMapping 简化的默认供应商映射
+func matchDefaultVendorRule(modelName string) (defaultVendorRule, bool) {
+	modelLower := strings.ToLower(strings.TrimSpace(modelName))
+	if modelLower == "" {
+		return defaultVendorRule{}, false
+	}
+	for _, rule := range defaultVendorRules {
+		if strings.Contains(modelLower, rule.pattern) {
+			return rule, true
+		}
+	}
+	return defaultVendorRule{}, false
+}
+
+// initDefaultVendorMapping 为未配置供应商或图标的模型补充默认供应商与模型专属图标
 func initDefaultVendorMapping(metaMap map[string]*Model, vendorMap map[int]*Vendor, enableAbilities []AbilityWithChannel) {
 	for _, ability := range enableAbilities {
 		modelName := ability.Model
-		if _, exists := metaMap[modelName]; exists {
+		existing, exists := metaMap[modelName]
+		if exists {
+			if existing.Status != 1 {
+				continue
+			}
+			needVendor := existing.VendorID == 0
+			needIcon := strings.TrimSpace(existing.Icon) == ""
+			if !needVendor && !needIcon {
+				continue
+			}
+			rule, matched := matchDefaultVendorRule(modelName)
+			if !matched {
+				continue
+			}
+			if !needVendor && rule.modelIcon == "" {
+				continue
+			}
+			cloned := *existing
+			if needVendor {
+				cloned.VendorID = getOrCreateVendor(rule.vendorName, vendorMap)
+			}
+			if needIcon && rule.modelIcon != "" {
+				cloned.Icon = rule.modelIcon
+			}
+			metaMap[modelName] = &cloned
 			continue
 		}
 
-		// 匹配供应商
 		vendorID := 0
-		modelLower := strings.ToLower(modelName)
-		for pattern, vendorName := range defaultVendorRules {
-			if strings.Contains(modelLower, pattern) {
-				vendorID = getOrCreateVendor(vendorName, vendorMap)
-				break
-			}
+		modelIcon := ""
+		if rule, matched := matchDefaultVendorRule(modelName); matched {
+			vendorID = getOrCreateVendor(rule.vendorName, vendorMap)
+			modelIcon = rule.modelIcon
 		}
 
-		// 创建模型元数据
 		metaMap[modelName] = &Model{
 			ModelName: modelName,
+			Icon:      modelIcon,
 			VendorID:  vendorID,
 			Status:    1,
 			NameRule:  NameRuleExact,
@@ -97,14 +174,12 @@ func initDefaultVendorMapping(metaMap map[string]*Model, vendorMap map[int]*Vend
 
 // 查找或创建供应商
 func getOrCreateVendor(vendorName string, vendorMap map[int]*Vendor) int {
-	// 查找现有供应商
 	for id, vendor := range vendorMap {
 		if vendor.Name == vendorName {
 			return id
 		}
 	}
 
-	// 创建新供应商
 	newVendor := &Vendor{
 		Name:   vendorName,
 		Status: 1,

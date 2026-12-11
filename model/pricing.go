@@ -254,11 +254,15 @@ func updatePricing() {
 	// 构建对前端友好的供应商列表
 	vendorsList = make([]PricingVendor, 0, len(vendorMap))
 	for _, v := range vendorMap {
+		icon := strings.TrimSpace(v.Icon)
+		if icon == "" {
+			icon = getDefaultVendorIcon(v.Name)
+		}
 		vendorsList = append(vendorsList, PricingVendor{
 			ID:          v.Id,
 			Name:        v.Name,
 			Description: v.Description,
-			Icon:        v.Icon,
+			Icon:        icon,
 		})
 	}
 

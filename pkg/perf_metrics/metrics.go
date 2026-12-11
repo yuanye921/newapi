@@ -221,6 +221,16 @@ func Query(params QueryParams) (QueryResult, error) {
 	}
 	endTs := time.Now().Unix()
 	startTs := endTs - int64(params.Hours)*3600
+	allowedGroups := allowedGroupSet(params.AllowedGroups)
+	if params.Group != "" && allowedGroups != nil {
+		if _, ok := allowedGroups[params.Group]; !ok {
+			return QueryResult{
+				ModelName:    params.Model,
+				SeriesSchema: seriesSchema,
+				Groups:       []GroupResult{},
+			}, nil
+		}
+	}
 
 	merged := map[bucketKey]counters{}
 	rows, err := model.GetPerfMetrics(params.Model, params.Group, startTs, endTs)
@@ -228,6 +238,11 @@ func Query(params QueryParams) (QueryResult, error) {
 		return QueryResult{}, err
 	}
 	for _, row := range rows {
+		if allowedGroups != nil {
+			if _, ok := allowedGroups[row.Group]; !ok {
+				continue
+			}
+		}
 		mergeCounters(merged, bucketKey{
 			model:    row.ModelName,
 			group:    row.Group,
@@ -250,6 +265,11 @@ func Query(params QueryParams) (QueryResult, error) {
 		}
 		if params.Group != "" && k.group != params.Group {
 			return true
+		}
+		if allowedGroups != nil {
+			if _, ok := allowedGroups[k.group]; !ok {
+				return true
+			}
 		}
 		mergeCounters(merged, k, value.(*atomicBucket).snapshot())
 		return true
@@ -323,7 +343,7 @@ func QuerySummaryAll(hours int, groups []string) (SummaryAllResult, error) {
 			AvgLatencyMs:       avgLatency,
 			SuccessRate:        math.Round(successRate*100) / 100,
 			AvgTps:             math.Round(avgTps*100) / 100,
-			RecentSuccessRates: recentSuccessRates(modelBuckets[name], 3),
+			RecentSuccessRates: recentSuccessRates(modelBuckets[name], 20),
 			RequestCount:       total.requestCount,
 		})
 	}

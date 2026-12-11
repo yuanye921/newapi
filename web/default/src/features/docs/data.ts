@@ -79,10 +79,10 @@ export function getChannelCategories(t: TFunction): ChannelCategory[] {
           billing: t('Per Request'),
           stars: 5,
           models:
-            'gemini-2.5-pro / 3.1-pro / 3.8-flash / gemini-4 series (plus -search web variants)',
+            'gemini-2.5-pro / 3.1-pro / 3.8-flash / gemini-4 (*-search)',
           highlight: t('Beginner Pick'),
           summary: t(
-            'Current beginner mainstay for Gemini (0.07–0.14/call). Relatively stable, comprehensive model coverage (including -search web variants), and well-balanced intelligence and price.'
+            'Current beginner mainstay for Gemini. Relatively stable, comprehensive model coverage (including -search web variants), and well-balanced intelligence and price.'
           ),
           caveat: t(
             'Does NOT support multimodal / image reading. For pure RP stories, pick the non-search model ID so live web search does not break character.'
@@ -96,13 +96,13 @@ export function getChannelCategories(t: TFunction): ChannelCategory[] {
           billing: t('Per Request'),
           stars: 5,
           models:
-            'gemini-3.8-flash / gemini-4-argon, hydrogen, neon (plus -search variants)',
+            'gemini-3.8-flash / gemini-4-argon, carbon, hydrogen, neon (*-search)',
           highlight: t('Supports Vision'),
           summary: t(
             'Top value pick on Google official Playground billed per request. Supports multimodal image reading and optional -search web grounding.'
           ),
           caveat: t(
-            '3.8-flash and 4-hydrogen are great bargains at 0.04/call, whereas 4-argon and 4-neon cost 0.24/call—compare per-call rates in Model Square before picking.'
+            'Different models under [pla] sit in different per-request price tiers (3.8-flash and 4-hydrogen are budget picks, while 4-argon, 4-neon, and 4-carbon are priced higher); since rates may adjust over time, check Model Square for live prices before picking.'
           ),
         },
         {
@@ -179,7 +179,7 @@ export function getChannelCategories(t: TFunction): ChannelCategory[] {
           stars: 3,
           models: 'gemini-3.1-pro / gemini-3.6~3.8-flash / gemini-4-argon',
           summary: t(
-            'Reverse channel from the official Gemini web app at a low flat fee (0.03–0.05/call), friendly for casual chatting.'
+            'Reverse channel from the official Gemini web app at a low per-request flat fee, friendly for casual chatting.'
           ),
           caveat: t(
             'Reasoning depth is average due to web-app wrapper constraints; switch to higher-tier channels for intricate worldbooks.'
@@ -195,7 +195,7 @@ export function getChannelCategories(t: TFunction): ChannelCategory[] {
           models:
             'gemini-3.1-pro-preview / gemini-3.5~3.8-flash / gemini-4-neon',
           summary: t(
-            'Vertex reverse per-request channel (0.01–0.03/call). Rock-bottom cost makes it great for low-cost testing or emergency backup.'
+            'Vertex reverse per-request channel at rock-bottom cost, great for low-cost testing or emergency backup.'
           ),
           caveat: t(
             'Uptime and stability depend on luck; great while smooth, switch back to your main route whenever it acts up.'
@@ -220,7 +220,7 @@ export function getChannelCategories(t: TFunction): ChannelCategory[] {
           billing: t('Token-based'),
           stars: 5,
           models:
-            'claude-fable-5~5-2 / opus-4-5~5-5 / sonnet-4-6~5-5 (incl. -thinking)',
+            'claude-fable-5~5-2 / opus-4-5~5-5 / sonnet-4-6~5-5 (*-thinking)',
           highlight: t('Best Balance'),
           summary: t(
             'Slightly less ornate than AWS, yet strikes an ideal balance across intelligence, prose quality, account pool size, and price.'
@@ -253,7 +253,7 @@ export function getChannelCategories(t: TFunction): ChannelCategory[] {
           stars: 4,
           models: 'claude-opus-4-6 / 4-7 / 4-8 / 5',
           summary: t(
-            'Reverse per-request channel on the AWS route (0.25/call), letting you enjoy Claude Opus reasoning without watching the token meter.'
+            'Reverse per-request channel on the AWS route at an affordable flat fee, letting you enjoy Claude Opus reasoning without watching the token meter.'
           ),
         },
         {
@@ -279,9 +279,9 @@ export function getChannelCategories(t: TFunction): ChannelCategory[] {
           billing: t('Per Request / Token'),
           stars: 3,
           models:
-            'claude-opus-4-5~5-5 / claude-sonnet-4-5, 4-6 (incl. -thinking)',
+            'claude-opus-4-5~5-5 / claude-sonnet-4-5, 4-6 (*-thinking)',
           summary: t(
-            'Same relaxed-guardrail reverse source offered in two billing options: [薄甲逆] (0.08–0.40/call, worry-free for long text) and [薄逆量] (token-metered, cheaper for shorter chats).'
+            'Same relaxed-guardrail reverse source offered in two billing options: [薄甲逆] (billed per request, worry-free for long text) and [薄逆量] (token-metered, cheaper for shorter chats).'
           ),
           caveat: t(
             'Recent performance has slipped compared to before; keep it as a secondary option and prioritize [按量MAXCC] or [按量CC特价] for core stories.'
@@ -313,7 +313,7 @@ export function getChannelCategories(t: TFunction): ChannelCategory[] {
           stars: 3,
           models: 'claude-fable-5 / opus-4-6~5-5 / sonnet-4-6, 5',
           summary: t(
-            'Lowest token rates among all Claude prefixes (Sonnet input starts at 0.6/1M), friendly for tight budgets and light everyday scenes.'
+            'Lowest token rates among all Claude prefixes, friendly for tight budgets and light everyday scenes.'
           ),
           caveat: t(
             'Complex plot tracking is noticeably softer than [cursor] or CC/AWS; move up a tier for intricate multi-character drama.'
@@ -428,7 +428,7 @@ export function getChannelCategories(t: TFunction): ChannelCategory[] {
           billing: t('Token / Dynamic'),
           stars: 4,
           models:
-            'deepseek-ai/DeepSeek-* (50% off) / deepseek-v4 / Kimi-K3.1-Pro / Qwen4-Max / MiniMax-M4 / mimo-v2.6-pro',
+            'deepseek-ai/DeepSeek-* / deepseek-v4 / Kimi-K3.1-Pro / Qwen4-Max / MiniMax-M4 / mimo-v2.6-pro',
           summary: t(
             'All unprefixed domestic models use official direct APIs (deepseek-ai/* connects to SiliconFlow official at 50% off official rates). Strong, fast, and reliable for coding, analysis, and office productivity.'
           ),
@@ -446,7 +446,7 @@ export function getChannelCategories(t: TFunction): ChannelCategory[] {
           models:
             '[nv]glm-5.3-flash / [nv]kimi-k3.1-pro / [nv]minimax-m3.1-flash',
           summary: t(
-            'Webmaster self-hosted account pool backed by NVIDIA endpoints at a symbolic 0.01 per request.'
+            'Webmaster self-hosted account pool backed by NVIDIA endpoints at a symbolic ultra-low per-request rate.'
           ),
           caveat: t(
             'Whether it responds depends purely on luck and peak-hour queues—treat it as a fun freebie perk, never rely on it for main story saves.'
@@ -476,7 +476,7 @@ export function getChannelCategories(t: TFunction): ChannelCategory[] {
           models:
             'gpt-image-2 / 2.5 / 2.6 (flare, sunburst, -4k) / [备用]gpt-image-*',
           summary: t(
-            'OpenAI image generation and editing family: standard models (0.06/call), 4K high-resolution variants (0.16–0.36/call), and [备用] backup image routes.'
+            'OpenAI image generation and editing family covering standard models, 4K high-resolution variants, and [备用] backup image routes (check live per-call rates in Model Square).'
           ),
         },
         {
@@ -486,7 +486,7 @@ export function getChannelCategories(t: TFunction): ChannelCategory[] {
           name: t('Jimeng 4.5 & Seedream 5.0'),
           billing: t('Per Request'),
           stars: 4,
-          models: 'jimeng-4.5 (0.1/call) / seedream-5.0 (0.1/call)',
+          models: 'jimeng-4.5 / seedream-5.0',
           summary: t(
             'Domestic creative drawing models with strong Chinese prompt adherence, well suited for character portraits, illustrations, and posters.'
           ),
@@ -498,8 +498,7 @@ export function getChannelCategories(t: TFunction): ChannelCategory[] {
           name: t('Grok Imagine 2.0 & Nano Banana 2'),
           billing: t('Per Request'),
           stars: 4,
-          models:
-            'grok-imagine-image-2.0 (0.16/call) / nano-banana-2 (0.12/call)',
+          models: 'grok-imagine-image-2.0 / nano-banana-2',
           summary: t(
             'Fast stylized image generation and visual editing models from the xAI and Google ecosystems.'
           ),
@@ -511,9 +510,9 @@ export function getChannelCategories(t: TFunction): ChannelCategory[] {
           name: t('Suno Music & High-Tier Media'),
           billing: t('Per Request'),
           stars: 4,
-          models: 'suno_music (0.4/call) / sd-2.0-03 (6.5/call)',
+          models: 'suno_music / sd-2.0-03',
           summary: t(
-            'suno_music powers AI songwriting integrations (such as Owlpost). Note that sd-2.0-03 costs 6.5 per call—double-check plugin settings before triggering.'
+            'suno_music powers AI songwriting integrations (such as Owlpost). Note that high-tier media models like sd-2.0-03 carry a much higher per-call rate—check Model Square pricing and plugin settings before triggering.'
           ),
         },
       ],

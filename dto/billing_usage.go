@@ -115,11 +115,41 @@ func NewEstimatedGeminiChatBillingUsage(usage *Usage) *BillingUsage {
 	if totalTokens == 0 {
 		totalTokens = usage.PromptTokens + usage.CompletionTokens
 	}
+	var candidatesDetails []GeminiPromptTokensDetails
+	if usage.CompletionTokenDetails.AudioTokens > 0 {
+		candidatesDetails = []GeminiPromptTokensDetails{
+			{Modality: "AUDIO", TokenCount: usage.CompletionTokenDetails.AudioTokens},
+		}
+	}
 	return newGeminiChatBillingUsage(&GeminiUsageMetadata{
-		PromptTokenCount:     usage.PromptTokens,
-		CandidatesTokenCount: usage.CompletionTokens,
-		TotalTokenCount:      totalTokens,
+		PromptTokenCount:        usage.PromptTokens,
+		CandidatesTokenCount:    usage.CompletionTokens,
+		TotalTokenCount:         totalTokens,
+		CandidatesTokensDetails: candidatesDetails,
 	}, true)
+}
+
+func CloneBillingUsageWithEstimatedCompletion(usage *BillingUsage, completionTokens int) *BillingUsage {
+	clone := CloneBillingUsage(usage)
+	if clone == nil {
+		return nil
+	}
+	clone.Estimated = true
+	if clone.GeminiUsageMetadata != nil {
+		clone.GeminiUsageMetadata.CandidatesTokenCount = completionTokens
+		clone.GeminiUsageMetadata.TotalTokenCount = clone.GeminiUsageMetadata.PromptTokenCount +
+			clone.GeminiUsageMetadata.ToolUsePromptTokenCount +
+			completionTokens +
+			clone.GeminiUsageMetadata.ThoughtsTokenCount
+	}
+	if clone.ClaudeUsage != nil {
+		clone.ClaudeUsage.OutputTokens = completionTokens
+	}
+	if clone.OpenAIUsage != nil {
+		clone.OpenAIUsage.CompletionTokens = completionTokens
+		clone.OpenAIUsage.TotalTokens = clone.OpenAIUsage.PromptTokens + completionTokens
+	}
+	return clone
 }
 
 func newGeminiChatBillingUsage(metadata *GeminiUsageMetadata, estimated bool) *BillingUsage {

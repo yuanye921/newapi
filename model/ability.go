@@ -47,6 +47,17 @@ func GetGroupEnabledModels(group string) []string {
 	return models
 }
 
+// IsModelConfiguredForGroups checks enabled and disabled channel abilities for
+// the requested model across the given groups.
+func IsModelConfiguredForGroups(groups []string, modelName string) (bool, error) {
+	if len(groups) == 0 || modelName == "" {
+		return false, nil
+	}
+	var ability Ability
+	result := DB.Select("channel_id").Where(commonGroupCol+" IN ? AND model = ?", groups, modelName).Limit(1).Find(&ability)
+	return result.RowsAffected > 0, result.Error
+}
+
 func GetEnabledModels() []string {
 	var models []string
 	// Find distinct models

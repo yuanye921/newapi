@@ -300,6 +300,7 @@ func awsStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, a *Adaptor) (
 		Usage:        &dto.Usage{},
 	}
 
+	started := false
 streamLoop:
 	for event := range stream.Events() {
 		select {
@@ -329,8 +330,10 @@ streamLoop:
 					closeStream()
 					break streamLoop
 				}
-				return respErr, nil
+				usage, err := claude.HandleStartedStreamError(c, info, claudeInfo, started, respErr)
+				return err, usage
 			}
+			started = true
 		case *bedrockruntimeTypes.UnknownUnionMember:
 			fmt.Println("unknown tag:", v.Tag)
 			return types.NewError(errors.New("unknown response type"), types.ErrorCodeInvalidRequest), nil
