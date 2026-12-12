@@ -22,10 +22,17 @@ export type ChannelCategoryId =
   | 'gemini'
   | 'claude'
   | 'gpt'
+  | 'openrouter'
   | 'domestic'
   | 'multimodal'
 
-export type AccentTone = 'cyan' | 'violet' | 'amber' | 'emerald' | 'rose'
+export type AccentTone =
+  | 'cyan'
+  | 'violet'
+  | 'amber'
+  | 'indigo'
+  | 'emerald'
+  | 'rose'
 
 export interface ChannelItem {
   id: string
@@ -189,16 +196,16 @@ export function getChannelCategories(t: TFunction): ChannelCategory[] {
           id: 'gemini-ver-per',
           tag: '[ver次]',
           searchKeyword: '[ver次]',
-          name: t('Vertex Reverse Ultra-Budget Backup'),
+          name: t('Vertex Express Ultra-Budget Backup'),
           billing: t('Per Request'),
           stars: 3,
           models:
             'gemini-3.1-pro-preview / gemini-3.5~3.8-flash / gemini-4-neon',
           summary: t(
-            'Vertex reverse per-request channel at rock-bottom cost, great for low-cost testing or emergency backup.'
+            'Vertex AI Express Mode per-request channel at rock-bottom cost—calls the native API endpoint without web-wrapper dumbing down, suitable for low-cost testing.'
           ),
           caveat: t(
-            'Uptime and stability depend on luck; great while smooth, switch back to your main route whenever it acts up.'
+            'Very unstable—whether it works at any given moment depends purely on luck! Enjoy it when it responds, and switch back to your main route whenever it fails.'
           ),
         },
       ],
@@ -375,6 +382,37 @@ export function getChannelCategories(t: TFunction): ChannelCategory[] {
           ),
           caveat: t(
             'Because accounts rotate daily, simply retry or fall back to unprefixed gpt-* if an occasional transient error appears.'
+          ),
+        },
+      ],
+    },
+    {
+      id: 'openrouter',
+      tabLabel: t('OpenRouter [or]'),
+      title: t(
+        'OpenRouter Official Aggregator · High-Quality Backup & Gemma Pick'
+      ),
+      subtitle: t(
+        'Official full-price pre-funded route built for rock-solid emergency fallback when AWS or Vertex goes down, plus vivid internet-savvy daily chat.'
+      ),
+      accent: 'indigo',
+      items: [
+        {
+          id: 'openrouter-official',
+          tag: '[or]',
+          searchKeyword: '[or]',
+          name: t(
+            'OpenRouter Official Full-Price · Emergency Backup & Gemma Pick'
+          ),
+          billing: t('Token-based'),
+          stars: 4,
+          models: '[or]gemma-4-31b / [or]claude-opus-4-6 / [or]gemini-4-argon',
+          highlight: t('High Stability · Gemma Pick'),
+          summary: t(
+            'Official full-price pre-funded OpenRouter channel with strong stability—ideal for quality-focused players as an emergency backup whenever AWS or Vertex goes down. Currently curates a few popular RP models; highly recommending [or]gemma-4-31b for its vivid internet sense and natural daily chatting!'
+          ),
+          caveat: t(
+            'Because it uses official full-price top-ups, rates are steep (with razor-thin margins for the webmaster TAT). Only a few popular RP models are connected for now—if you want any other models added, just let me know and I will hook them up.'
           ),
         },
       ],

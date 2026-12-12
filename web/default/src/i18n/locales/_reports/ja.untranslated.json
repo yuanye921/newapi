@@ -15,6 +15,7 @@
   "Leave blank unless rotating the private key": "Leave blank unless rotating the private key",
   "Minimum reward amount. Yesterday's usage must be at least 10 times this value.": "Minimum reward amount. Yesterday's usage must be at least 10 times this value.",
   "Official Alipay open platform application APPID": "Official Alipay open platform application APPID",
+  "OpenRouter [or]": "OpenRouter [or]",
   "Rewards are based on yesterday usage and capped by admin settings": "Rewards are based on yesterday usage and capped by admin settings",
   "Use sandbox gateway only for Alipay sandbox testing": "Use sandbox gateway only for Alipay sandbox testing"
 }

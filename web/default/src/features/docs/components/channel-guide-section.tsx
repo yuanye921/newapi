@@ -72,6 +72,14 @@ const ACCENT_STYLES: Record<
     highlightBadge:
       'border-violet-500/25 bg-violet-500/10 text-violet-700 dark:text-violet-300',
   },
+  indigo: {
+    topGlow: 'via-indigo-400/75',
+    tagBadge:
+      'border-indigo-500/30 bg-indigo-500/12 text-indigo-800 dark:border-indigo-400/35 dark:bg-indigo-400/12 dark:text-indigo-200',
+    sectionDot: 'bg-indigo-500 shadow-[0_0_12px_rgba(99,102,241,0.7)]',
+    highlightBadge:
+      'border-indigo-500/25 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300',
+  },
   emerald: {
     topGlow: 'via-emerald-400/75',
     tagBadge:
@@ -297,7 +305,10 @@ export function ChannelGuideSection() {
                     {category.items.map((item) => (
                       <article
                         key={item.id}
-                        className='prophet-bento-card relative flex flex-col overflow-hidden rounded-2xl p-5 sm:p-6'
+                        className={cn(
+                          'prophet-bento-card relative flex flex-col overflow-hidden rounded-2xl p-5 sm:p-6',
+                          category.items.length === 1 && 'md:col-span-2'
+                        )}
                       >
                         <div
                           aria-hidden='true'
