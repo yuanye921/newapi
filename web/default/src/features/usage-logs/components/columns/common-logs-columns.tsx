@@ -58,6 +58,7 @@ import {
 } from '../../lib/utils'
 import type { LogOtherData } from '../../types'
 import { DetailsDialog } from '../dialogs/details-dialog'
+import { IpGeoCell } from '../ip-geo-cell'
 import { ModelBadge } from '../model-badge'
 import { TimingMetricsCell, StreamTpsCell } from '../timing-metrics-cell'
 import { useUsageLogsContext } from '../usage-logs-provider'
@@ -780,6 +781,19 @@ export function useCommonLogsColumns(isAdmin: boolean): ColumnDef<UsageLog>[] {
           />
         )
       },
+    },
+
+    {
+      accessorKey: 'ip',
+      header: t('IP'),
+      cell: function IpCell({ row }) {
+        const { sensitiveVisible } = useUsageLogsContext()
+        const log = row.original
+
+        return <IpGeoCell ip={log.ip} sensitiveVisible={sensitiveVisible} />
+      },
+      meta: { label: t('IP') },
+      size: 150,
     },
 
     {

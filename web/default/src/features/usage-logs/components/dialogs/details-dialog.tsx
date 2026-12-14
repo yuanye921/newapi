@@ -64,6 +64,7 @@ import {
   isTimingLogType,
 } from '../../lib/utils'
 import { USAGE_BILLING_PATH, type LogOtherData } from '../../types'
+import { IpGeoCell } from '../ip-geo-cell'
 
 // Maps a channel-update changed-field token (as recorded by the backend audit)
 // to its i18n label key for display in the audit details.
@@ -678,9 +679,12 @@ export function DetailsDialog(props: DetailsDialogProps) {
             <DetailRow
               label={t('IP Address')}
               value={
-                <span className='flex items-center gap-1'>
-                  <Globe className='size-3 text-amber-500' aria-hidden='true' />
-                  {props.log.ip}
+                <span className='flex items-center gap-1.5'>
+                  <Globe
+                    className='size-3 shrink-0 text-amber-500'
+                    aria-hidden='true'
+                  />
+                  <IpGeoCell ip={props.log.ip} inline />
                 </span>
               }
               mono

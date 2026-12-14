@@ -20,6 +20,7 @@ For commercial licensing, please contact support@quantumnous.com
  * Utility functions for usage logs feature
  */
 import {
+  buildQueryParams,
   getAllLogs,
   getUserLogs,
   getAllMidjourneyLogs,
@@ -39,6 +40,8 @@ import type {
   GetMidjourneyLogsParams,
   GetTaskLogsParams,
 } from '../types'
+
+export { buildQueryParams }
 
 // ============================================================================
 // Type Checkers & Utilities
@@ -89,24 +92,6 @@ export function getDefaultTimeRange(): { start: Date; end: Date } {
  */
 function timestampToSeconds(ms: number): number {
   return Math.floor(ms / 1000)
-}
-
-/**
- * Build query parameters from filters
- */
-export function buildQueryParams(
-  params: Record<string, unknown>
-): URLSearchParams {
-  const queryParams = new URLSearchParams()
-
-  Object.entries(params).forEach(([key, value]) => {
-    // Keep 0 as a valid value, only filter out undefined, null, and empty string
-    if (value !== undefined && value !== null && value !== '') {
-      queryParams.append(key, String(value))
-    }
-  })
-
-  return queryParams
 }
 
 /**
@@ -209,6 +194,7 @@ export function buildApiParams(config: {
     ...(isAdmin && searchParams.username
       ? { username: String(searchParams.username) }
       : {}),
+    ...(searchParams.ip ? { ip: String(searchParams.ip) } : {}),
     ...(searchParams.requestId
       ? { request_id: String(searchParams.requestId) }
       : {}),
@@ -241,6 +227,9 @@ export function buildApiParams(config: {
           break
         case 'username':
           if (isAdmin) params.username = String(value)
+          break
+        case 'ip':
+          params.ip = String(value)
           break
       }
     })

@@ -359,6 +359,13 @@ function CommonLogsCard<TData>({
         ) : (
           <SummaryField cell={cells.get('prompt_tokens')} />
         )}
+        {rowData?.ip && (
+          <SummaryField
+            label={t('IP')}
+            cell={cells.get('ip')}
+            className='col-span-2'
+          />
+        )}
         <SummaryField
           label={t('Details')}
           cell={cells.get('content')}

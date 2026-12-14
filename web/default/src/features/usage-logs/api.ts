@@ -18,7 +18,6 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { api } from '@/lib/api'
 
-import { buildQueryParams } from './lib/utils'
 import type {
   GetLogsParams,
   GetLogsResponse,
@@ -28,6 +27,24 @@ import type {
   GetTaskLogsParams,
   UserInfo,
 } from './types'
+
+/**
+ * Build query parameters from filters
+ */
+export function buildQueryParams(
+  params: Record<string, unknown>
+): URLSearchParams {
+  const queryParams = new URLSearchParams()
+
+  for (const [key, value] of Object.entries(params)) {
+    // Keep 0 as a valid value, only filter out undefined, null, and empty string
+    if (value !== undefined && value !== null && value !== '') {
+      queryParams.append(key, String(value))
+    }
+  }
+
+  return queryParams
+}
 
 // ============================================================================
 // Generic API Helpers
@@ -88,6 +105,16 @@ export async function getUserInfo(
   userId: number
 ): Promise<{ success: boolean; message?: string; data?: UserInfo }> {
   const res = await api.get(`/api/user/${userId}`)
+  return res.data
+}
+
+export async function getIpGeo(ip: string): Promise<{
+  success: boolean
+  message?: string
+  data?: { ip: string; region: string }
+}> {
+  const queryParams = buildQueryParams({ ip })
+  const res = await api.get(`/api/log/ip-geo?${queryParams}`)
   return res.data
 }
 
