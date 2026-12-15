@@ -406,7 +406,8 @@ export function getChannelCategories(t: TFunction): ChannelCategory[] {
           ),
           billing: t('Token-based'),
           stars: 4,
-          models: '[or]gemma-4-31b / [or]claude-opus-4-6 / [or]gemini-4-argon',
+          models:
+            '[or]gemma-4-31b / [or]glm-5.2 / [or]claude-opus-4-6 / [or]gemini-4-argon',
           highlight: t('High Stability · Gemma Pick'),
           summary: t(
             'Official full-price pre-funded OpenRouter channel with strong stability—ideal for quality-focused players as an emergency backup whenever AWS or Vertex goes down. Currently curates a few popular RP models; highly recommending [or]gemma-4-31b for its vivid internet sense and natural daily chatting!'
@@ -428,18 +429,21 @@ export function getChannelCategories(t: TFunction): ChannelCategory[] {
       items: [
         {
           id: 'domestic-glm',
-          tag: 'glm-5.3 / 5.4',
-          searchKeyword: 'glm-5',
-          name: t('Zhipu Official Direct · Top Domestic RP Pick'),
+          tag: 'glm-* / [or]glm',
+          searchKeyword: 'glm',
+          name: t(
+            'Zhipu GLM · Official Direct & Overseas Uncensored 5.2 / 4-Series'
+          ),
           billing: t('Token-based'),
           stars: 5,
-          models: 'glm-5.3 / glm-5.3-flash / glm-5.4',
-          highlight: t('Best Domestic RP'),
+          models:
+            'glm-5.3, 5.3-flash, 5.4 / [or]glm-5.2 / [or特价]glm-5.2, 4.7, 4.6',
+          highlight: t('Top Domestic RP · 5.2 Back'),
           summary: t(
-            'Official Zhipu direct connection. Among all domestic models, GLM handles character cards, worldbooks, dialogue flow, and scene pacing most naturally for RP.'
+            'Affectionately nicknamed “Hajike” by players and our top domestic RP pick! Unprefixed glm-5.3 / 5.4 connect directly to Zhipu official, while [or] and [or特价] bring back the beloved RP sweet-spot masterpiece glm-5.2 plus classic 4.6 / 4.7 via overseas carrier nodes with zero safety censorship.'
           ),
           caveat: t(
-            'Prose can occasionally turn dense or repetitive over long runs—switching presets usually refreshes its voice right away.'
+            'Full-price [or]glm-5.2 runs on high-precision FP8 for rich long-form RP, whereas [or特价] models use FP4 quantization (colloquially “dumbed-down”)—budget-friendly for casual daily chatting, not recommended for long text. On official direct 5.3/5.4, switch presets if long runs turn dense or repetitive.'
           ),
         },
         {
