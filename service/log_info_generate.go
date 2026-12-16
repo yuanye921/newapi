@@ -40,6 +40,21 @@ func attachQuotaSaturation(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, o
 	if relayInfo == nil {
 		return
 	}
+	if audit := relayInfo.OverdraftAudit; audit != nil && other != nil {
+		adminInfo, ok := other["admin_info"].(map[string]interface{})
+		if !ok || adminInfo == nil {
+			adminInfo = map[string]interface{}{}
+			other["admin_info"] = adminInfo
+		}
+		adminInfo["overdraft_cap"] = map[string]interface{}{
+			"actual_quota":      audit.ActualQuota,
+			"charged_quota":     audit.ChargedQuota,
+			"uncollected_quota": audit.UncollectedQuota,
+			"max_overdraft":     audit.MaxOverdraft,
+		}
+		logger.LogWarn(ctx, fmt.Sprintf("overdraft cap enforced at settlement: user=%d model=%s actual=%d charged=%d uncollected=%d max_overdraft=%d",
+			relayInfo.UserId, relayInfo.OriginModelName, audit.ActualQuota, audit.ChargedQuota, audit.UncollectedQuota, audit.MaxOverdraft))
+	}
 	clamp := relayInfo.QuotaClamp
 	if clamp == nil {
 		return
@@ -47,6 +62,29 @@ func attachQuotaSaturation(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, o
 	attachQuotaSaturationToOther(other, clamp)
 	logger.LogWarn(ctx, fmt.Sprintf("quota saturation on consume log: op=%s kind=%s original=%g clamped=%d user=%d model=%s",
 		clamp.Op, clamp.Kind, clamp.Original, clamp.Clamped, relayInfo.UserId, relayInfo.OriginModelName))
+}
+
+func attachSettlementErrorAudit(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, other map[string]interface{}, actualQuota int, collectedQuota int, settlementErr error) {
+	if settlementErr == nil || relayInfo == nil || other == nil {
+		return
+	}
+	adminInfo, ok := other["admin_info"].(map[string]interface{})
+	if !ok || adminInfo == nil {
+		adminInfo = map[string]interface{}{}
+		other["admin_info"] = adminInfo
+	}
+	entry := map[string]interface{}{
+		"actual_quota":      actualQuota,
+		"collected_quota":   collectedQuota,
+		"uncollected_quota": max(0, actualQuota-collectedQuota),
+		"error":             settlementErr.Error(),
+	}
+	if collectedQuota > actualQuota {
+		entry["pending_refund_quota"] = collectedQuota - actualQuota
+	}
+	adminInfo["settlement_error"] = entry
+	logger.LogError(ctx, fmt.Sprintf("billing settlement reconciliation needed: user=%d model=%s actual=%d collected=%d err=%v",
+		relayInfo.UserId, relayInfo.OriginModelName, actualQuota, collectedQuota, settlementErr))
 }
 
 func appendRequestPath(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, other map[string]interface{}) {

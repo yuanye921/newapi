@@ -306,54 +306,11 @@ func AlipayF2FNotify(c *gin.Context) {
 	LockOrder(tradeNo)
 	defer UnlockOrder(tradeNo)
 
-	topUp := model.GetTopUpByTradeNo(tradeNo)
-	if topUp == nil {
-		logger.LogWarn(c.Request.Context(), fmt.Sprintf("支付宝当面付 回调订单不存在 trade_no=%s client_ip=%s", tradeNo, c.ClientIP()))
+	if err := model.RechargeAlipayF2F(tradeNo, params["total_amount"], c.ClientIP()); err != nil {
+		logger.LogError(c.Request.Context(), fmt.Sprintf("支付宝当面付入账失败 trade_no=%s error=%q", tradeNo, err.Error()))
 		_, _ = c.Writer.Write([]byte("fail"))
 		return
 	}
-	if topUp.PaymentProvider != model.PaymentProviderAlipayF2F {
-		logger.LogWarn(c.Request.Context(), fmt.Sprintf("支付宝当面付 订单支付网关不匹配 trade_no=%s order_provider=%s client_ip=%s", tradeNo, topUp.PaymentProvider, c.ClientIP()))
-		_, _ = c.Writer.Write([]byte("fail"))
-		return
-	}
-	if topUp.Status == common.TopUpStatusSuccess {
-		_, _ = c.Writer.Write([]byte("success"))
-		return
-	}
-	if topUp.Status != common.TopUpStatusPending {
-		logger.LogWarn(c.Request.Context(), fmt.Sprintf("支付宝当面付 订单状态不是待支付 trade_no=%s status=%s client_ip=%s", tradeNo, topUp.Status, c.ClientIP()))
-		_, _ = c.Writer.Write([]byte("fail"))
-		return
-	}
-	if !alipayF2FMoneyMatches(topUp.Money, params["total_amount"]) {
-		logger.LogWarn(c.Request.Context(), fmt.Sprintf("支付宝当面付 回调金额不匹配 trade_no=%s expected=%.2f actual=%s client_ip=%s", tradeNo, topUp.Money, params["total_amount"], c.ClientIP()))
-		_, _ = c.Writer.Write([]byte("fail"))
-		return
-	}
-
-	topUp.Status = common.TopUpStatusSuccess
-	topUp.CompleteTime = common.GetTimestamp()
-	if err := topUp.Update(); err != nil {
-		logger.LogError(c.Request.Context(), fmt.Sprintf("支付宝当面付 更新充值订单失败 trade_no=%s user_id=%d client_ip=%s error=%q", topUp.TradeNo, topUp.UserId, c.ClientIP(), err.Error()))
-		_, _ = c.Writer.Write([]byte("fail"))
-		return
-	}
-
-	quotaToAdd := int(decimal.NewFromInt(topUp.Amount).Mul(decimal.NewFromFloat(common.QuotaPerUnit)).IntPart())
-	if quotaToAdd <= 0 {
-		logger.LogError(c.Request.Context(), fmt.Sprintf("支付宝当面付 无效充值额度 trade_no=%s user_id=%d amount=%d", topUp.TradeNo, topUp.UserId, topUp.Amount))
-		_, _ = c.Writer.Write([]byte("fail"))
-		return
-	}
-	if err := model.IncreaseUserQuota(topUp.UserId, quotaToAdd, true); err != nil {
-		logger.LogError(c.Request.Context(), fmt.Sprintf("支付宝当面付 更新用户额度失败 trade_no=%s user_id=%d client_ip=%s quota_to_add=%d error=%q", topUp.TradeNo, topUp.UserId, c.ClientIP(), quotaToAdd, err.Error()))
-		_, _ = c.Writer.Write([]byte("fail"))
-		return
-	}
-
-	model.RecordTopupLog(topUp.UserId, fmt.Sprintf("使用支付宝当面付充值成功，充值金额: %v，支付金额：%.2f", logger.LogQuota(quotaToAdd), topUp.Money), c.ClientIP(), topUp.PaymentMethod, model.PaymentProviderAlipayF2F)
-	logger.LogInfo(c.Request.Context(), fmt.Sprintf("支付宝当面付 充值成功 trade_no=%s user_id=%d client_ip=%s quota_to_add=%d money=%.2f", topUp.TradeNo, topUp.UserId, c.ClientIP(), quotaToAdd, topUp.Money))
 	_, _ = c.Writer.Write([]byte("success"))
 }
 
@@ -572,15 +529,6 @@ func alipayF2FQRCodeDataURL(value string) (string, error) {
 		return "", err
 	}
 	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(buf.Bytes()), nil
-}
-
-func alipayF2FMoneyMatches(expected float64, actual string) bool {
-	actualDecimal, err := decimal.NewFromString(strings.TrimSpace(actual))
-	if err != nil {
-		return false
-	}
-	expectedDecimal := decimal.NewFromFloat(expected).Round(2)
-	return actualDecimal.Round(2).Equal(expectedDecimal)
 }
 
 func strconvFormatMoney(value float64) string {

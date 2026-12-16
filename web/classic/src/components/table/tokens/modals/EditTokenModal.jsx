@@ -45,7 +45,6 @@ import {
   Form,
   Col,
   Row,
-  InputNumber,
 } from '@douyinfe/semi-ui';
 import {
   IconCreditCard,
@@ -61,10 +60,12 @@ const { Text, Title } = Typography;
 
 const EditTokenModal = (props) => {
   const { t } = useTranslation();
-  const [statusState, statusDispatch] = useContext(StatusContext);
+  const [statusState] = useContext(StatusContext);
   const [loading, setLoading] = useState(false);
   const isMobile = useIsMobile();
   const formApiRef = useRef(null);
+  const originalQuota = useRef(null);
+  const quotaTouched = useRef(false);
   const [models, setModels] = useState([]);
   const [groups, setGroups] = useState([]);
   const [showQuotaInput, setShowQuotaInput] = useState(false);
@@ -144,7 +145,7 @@ const EditTokenModal = (props) => {
       }));
       if (statusState?.status?.default_use_auto_group) {
         if (localGroupOptions.some((group) => group.value === 'auto')) {
-          localGroupOptions.sort((a, b) => (a.value === 'auto' ? -1 : 1));
+          localGroupOptions.sort((a) => (a.value === 'auto' ? -1 : 1));
         }
       }
       setGroups(localGroupOptions);
@@ -156,9 +157,10 @@ const EditTokenModal = (props) => {
     }
   };
 
-  const loadToken = async () => {
+  const loadToken = async (isCurrent) => {
     setLoading(true);
     let res = await API.get(`/api/token/${props.editingToken.id}`);
+    if (!isCurrent()) return;
     const { success, message, data } = res.data;
     if (success) {
       if (data.expired_time !== -1) {
@@ -172,9 +174,15 @@ const EditTokenModal = (props) => {
       data.remain_amount = Number(
         quotaToDisplayAmount(data.remain_quota || 0).toFixed(6),
       );
+      originalQuota.current = {
+        quota: data.remain_quota,
+        amount: data.remain_amount,
+        unlimited: data.unlimited_quota,
+      };
       if (formApiRef.current) {
         formApiRef.current.setValues({ ...getInitValues(), ...data });
       }
+      quotaTouched.current = false;
     } else {
       showError(message);
     }
@@ -194,7 +202,14 @@ const EditTokenModal = (props) => {
   useEffect(() => {
     if (props.visiable) {
       if (isEdit) {
-        loadToken();
+        let active = true;
+        originalQuota.current = null;
+        quotaTouched.current = false;
+        loadToken(() => active);
+        return () => {
+          active = false;
+          setLoading(false);
+        };
       } else {
         formApiRef.current?.setValues(getInitValues());
       }
@@ -219,13 +234,29 @@ const EditTokenModal = (props) => {
     setLoading(true);
     if (isEdit) {
       let { tokenCount: _tc, ...localInputs } = values;
-      localInputs.remain_quota = localInputs.unlimited_quota
-        ? 0
-        : displayAmountToQuota(localInputs.remain_amount);
-      if (!localInputs.unlimited_quota && localInputs.remain_quota <= 0) {
-        showError(t('请输入金额'));
+      const original = originalQuota.current;
+      if (!original) {
         setLoading(false);
         return;
+      }
+      // Only send an explicit quota adjustment when a finite limit was edited
+      // or an unlimited token was converted to a limited token.
+      const shouldAdjustQuota =
+        !localInputs.unlimited_quota &&
+        (quotaTouched.current ||
+          (original.unlimited && !localInputs.unlimited_quota));
+      if (!shouldAdjustQuota) {
+        delete localInputs.remain_quota;
+      } else {
+        const quota = Number(localInputs.remain_quota);
+        localInputs.remain_quota = Number.isFinite(quota)
+          ? quota
+          : displayAmountToQuota(localInputs.remain_amount);
+        if (localInputs.remain_quota < 0) {
+          showError(t('请输入金额'));
+          setLoading(false);
+          return;
+        }
       }
       if (localInputs.expired_time !== -1) {
         let time = Date.parse(localInputs.expired_time);
@@ -241,6 +272,7 @@ const EditTokenModal = (props) => {
       let res = await API.put(`/api/token/`, {
         ...localInputs,
         id: parseInt(props.editingToken.id),
+        expected_remain_quota: shouldAdjustQuota ? original.quota : undefined,
       });
       const { success, message } = res.data;
       if (success) {
@@ -528,9 +560,10 @@ const EditTokenModal = (props) => {
                       placeholder={t('输入金额')}
                       precision={6}
                       disabled={values.unlimited_quota}
-                      min={0}
+                      min={isEdit ? undefined : 0}
                       step={0.000001}
                       onChange={(val) => {
+                        quotaTouched.current = true;
                         const amount = val === '' || val == null ? 0 : val;
                         formApiRef.current?.setValue('remain_amount', amount);
                         formApiRef.current?.setValue(
@@ -552,13 +585,16 @@ const EditTokenModal = (props) => {
                         ? `▾ ${t('收起原生额度输入')}`
                         : `▸ ${t('使用原生额度输入')}`}
                     </div>
-                    <div style={{ display: showQuotaInput ? 'block' : 'none' }} className='mt-2'>
+                    <div
+                      style={{ display: showQuotaInput ? 'block' : 'none' }}
+                      className='mt-2'
+                    >
                       <Form.InputNumber
                         field='remain_quota'
                         label={t('额度')}
                         placeholder={t('输入额度')}
                         disabled={values.unlimited_quota}
-                        min={0}
+                        min={isEdit ? undefined : 0}
                         step={500000}
                         rules={
                           values.unlimited_quota
@@ -566,6 +602,7 @@ const EditTokenModal = (props) => {
                             : [{ required: true, message: t('请输入额度') }]
                         }
                         onChange={(val) => {
+                          quotaTouched.current = true;
                           const quota = val === '' || val == null ? 0 : val;
                           formApiRef.current?.setValue('remain_quota', quota);
                           formApiRef.current?.setValue(
@@ -583,6 +620,12 @@ const EditTokenModal = (props) => {
                       field='unlimited_quota'
                       label={t('无限额度')}
                       size='default'
+                      onChange={(checked) => {
+                        if (!checked && Number(formApiRef.current?.getValue('remain_quota')) < 0) {
+                          formApiRef.current?.setValue('remain_quota', 0);
+                          formApiRef.current?.setValue('remain_amount', 0);
+                        }
+                      }}
                       extraText={t(
                         '令牌的额度仅用于限制令牌本身的最大额度使用量，实际的使用受到账户的剩余额度限制',
                       )}

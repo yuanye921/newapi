@@ -8,6 +8,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/setting/billing_setting"
 	"github.com/QuantumNous/new-api/setting/config"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
@@ -271,4 +272,94 @@ func TestModelPriceHelperRequestBillingRatiosOnlyApplyToFixedPrice(t *testing.T)
 	require.Equal(t, "QuotaFromFloat", clamp.Op)
 	require.Equal(t, common.QuotaClampOverflow, clamp.Kind)
 	require.Nil(t, info.Billing)
+}
+
+func TestModelPriceHelperTextCompletionPreConsumeAppliesCompletionRatio(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	saved := map[string]string{}
+	require.NoError(t, config.GlobalConfig.SaveToDB(func(key, value string) error {
+		saved[key] = value
+		return nil
+	}))
+	savedModelRatios := ratio_setting.ModelRatio2JSONString()
+	savedCompletionRatios := ratio_setting.CompletionRatio2JSONString()
+	oldPreConsumed := common.PreConsumedQuota
+	common.PreConsumedQuota = 500
+	t.Cleanup(func() {
+		common.PreConsumedQuota = oldPreConsumed
+		require.NoError(t, config.GlobalConfig.LoadFromDB(saved))
+		require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(savedModelRatios))
+		require.NoError(t, ratio_setting.UpdateCompletionRatioByJSONString(savedCompletionRatios))
+	})
+
+	require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(`{"ratio-chat-model":1.5}`))
+	require.NoError(t, ratio_setting.UpdateCompletionRatioByJSONString(`{"ratio-chat-model":5}`))
+	require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{
+		"group_ratio_setting.group_ratio":                         `{"default":1,"free":0}`,
+		"quota_setting.default_pre_consume_completion_tokens":     "1024",
+		"quota_setting.enable_free_model_pre_consume":             "false",
+	}))
+
+	cases := []struct {
+		name        string
+		group       string
+		relayFormat types.RelayFormat
+		relayMode   int
+		maxTokens   int
+		expected    int
+	}{
+		{
+			// 1000 prompt + 1024*5 completion = 6120 * 1.5 = 9180
+			name:        "chat without max_tokens applies default completion tokens times completion ratio",
+			group:       "default",
+			relayFormat: types.RelayFormatOpenAI,
+			relayMode:   relayconstant.RelayModeChatCompletions,
+			maxTokens:   0,
+			expected:    9180,
+		},
+		{
+			// 1000 prompt + 200*5 completion = 2000 * 1.5 = 3000
+			name:        "claude with explicit max_tokens applies completion ratio",
+			group:       "default",
+			relayFormat: types.RelayFormatClaude,
+			relayMode:   relayconstant.RelayModeUnknown,
+			maxTokens:   200,
+			expected:    3000,
+		},
+		{
+			// embedding does not apply default completion tokens: 1000 * 1.5 = 1500
+			name:        "embedding ignores default completion token fallback",
+			group:       "default",
+			relayFormat: types.RelayFormatEmbedding,
+			relayMode:   relayconstant.RelayModeEmbeddings,
+			maxTokens:   0,
+			expected:    1500,
+		},
+		{
+			name:        "free group pre-consumes zero when free pre-consume disabled",
+			group:       "free",
+			relayFormat: types.RelayFormatOpenAI,
+			relayMode:   relayconstant.RelayModeChatCompletions,
+			maxTokens:   0,
+			expected:    0,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+			ctx.Set("group", tc.group)
+			info := &relaycommon.RelayInfo{
+				OriginModelName: "ratio-chat-model",
+				UserGroup:       tc.group,
+				UsingGroup:      tc.group,
+				RelayFormat:     tc.relayFormat,
+				RelayMode:       tc.relayMode,
+			}
+			priceData, err := ModelPriceHelper(ctx, info, 1000, &types.TokenCountMeta{MaxTokens: tc.maxTokens})
+			require.NoError(t, err)
+			require.Equal(t, tc.expected, priceData.QuotaToPreConsume)
+		})
+	}
 }

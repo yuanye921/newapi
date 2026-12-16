@@ -26,7 +26,7 @@ func InitTokenEncoders() {
 func getTokenEncoder(model string) tokenizer.Codec {
 	// First, try to get the encoder from cache with read lock
 	tokenEncoderMutex.RLock()
-	if encoder, exists := tokenEncoderMap[model]; exists {
+	if encoder, exists := tokenEncoderMap[model]; exists && encoder != nil {
 		tokenEncoderMutex.RUnlock()
 		return encoder
 	}
@@ -36,8 +36,12 @@ func getTokenEncoder(model string) tokenizer.Codec {
 	tokenEncoderMutex.Lock()
 	defer tokenEncoderMutex.Unlock()
 
+	if defaultTokenEncoder == nil {
+		defaultTokenEncoder = codec.NewCl100kBase()
+	}
+
 	// Double-check if another goroutine already created the encoder
-	if encoder, exists := tokenEncoderMap[model]; exists {
+	if encoder, exists := tokenEncoderMap[model]; exists && encoder != nil {
 		return encoder
 	}
 
@@ -55,7 +59,7 @@ func getTokenEncoder(model string) tokenizer.Codec {
 }
 
 func getTokenNum(tokenEncoder tokenizer.Codec, text string) int {
-	if text == "" {
+	if text == "" || tokenEncoder == nil {
 		return 0
 	}
 	tkm, _ := tokenEncoder.Count(text)

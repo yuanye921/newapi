@@ -16,7 +16,6 @@ import (
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/types"
 
-	"github.com/bytedance/gopkg/util/gopool"
 	"github.com/gin-gonic/gin"
 	"github.com/shopspring/decimal"
 )
@@ -363,6 +362,9 @@ func usageSemanticFromUsage(relayInfo *relaycommon.RelayInfo, usage *dto.Usage) 
 }
 
 func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, usage *dto.Usage, extraContent []string) {
+	if !claimUsageReport(relayInfo) {
+		return
+	}
 	originUsage := usage
 	billingUsage := effectiveBillingUsage(usage)
 	if usage == nil {
@@ -409,14 +411,16 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 	if !summary.hasBillableUsage() {
 		extraContent = append(extraContent, "上游没有返回计费信息，无法扣费（可能是上游超时）")
 		logger.LogError(ctx, fmt.Sprintf("total tokens is 0, cannot consume quota, userId %d, channelId %d, tokenId %d, model %s， pre-consumed quota %d", relayInfo.UserId, relayInfo.ChannelId, relayInfo.TokenId, summary.ModelName, relayInfo.FinalPreConsumedQuota))
-	} else {
-		model.UpdateUserUsedQuotaAndRequestCount(relayInfo.UserId, summary.Quota)
-		model.UpdateChannelUsedQuota(relayInfo.ChannelId, summary.Quota)
 	}
-
 	settlementErr := SettleBilling(ctx, relayInfo, summary.Quota)
 	if settlementErr != nil {
+		releaseUnsettledZeroUsageReport(relayInfo, summary.Quota, settlementErr)
 		logger.LogError(ctx, "error settling billing: "+settlementErr.Error())
+	}
+
+	chargedUserQuota := effectiveChargedUserQuota(relayInfo, summary.Quota, settlementErr)
+	if summary.hasBillableUsage() {
+		model.RecordSettlementUsage(relayInfo.UserId, relayInfo.ChannelId, chargedUserQuota, summary.Quota, settlementErr)
 	}
 
 	logModel := summary.ModelName
@@ -506,6 +510,7 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 	}
 
 	attachQuotaSaturation(ctx, relayInfo, other)
+	attachSettlementErrorAudit(ctx, relayInfo, other, summary.Quota, effectiveAuditCollectedQuota(relayInfo, summary.Quota, settlementErr), settlementErr)
 
 	model.RecordConsumeLog(ctx, relayInfo.UserId, model.RecordConsumeLogParams{
 		ChannelId:        relayInfo.ChannelId,
@@ -513,7 +518,7 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 		CompletionTokens: summary.CompletionTokens,
 		ModelName:        logModel,
 		TokenName:        summary.TokenName,
-		Quota:            summary.Quota,
+		Quota:            chargedUserQuota,
 		Content:          logContent,
 		TokenId:          relayInfo.TokenId,
 		UseTimeSeconds:   int(summary.UseTimeSeconds),
@@ -521,8 +526,8 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 		Group:            relayInfo.UsingGroup,
 		Other:            other,
 	})
-	TryRecordEmptyResponseCompensation(ctx, relayInfo, summary, settlementErr)
-	gopool.Go(func() {
-		perfmetrics.RecordRelaySample(relayInfo, true, int64(summary.CompletionTokens))
-	})
+	compensationSummary := summary
+	compensationSummary.Quota = chargedUserQuota
+	TryRecordEmptyResponseCompensation(ctx, relayInfo, compensationSummary, settlementErr)
+	perfmetrics.RecordRelaySample(relayInfo, true, int64(summary.CompletionTokens))
 }

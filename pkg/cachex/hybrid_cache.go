@@ -21,7 +21,7 @@ type HybridCacheConfig[V any] struct {
 	Namespace Namespace
 
 	// Redis is used when RedisEnabled returns true (or RedisEnabled is nil) and Redis is not nil.
-	Redis        *redis.Client
+	Redis        redis.UniversalClient
 	RedisCodec   ValueCodec[V]
 	RedisEnabled func() bool
 
@@ -33,7 +33,7 @@ type HybridCacheConfig[V any] struct {
 type HybridCache[V any] struct {
 	ns Namespace
 
-	redis        *redis.Client
+	redis        redis.UniversalClient
 	redisCodec   ValueCodec[V]
 	redisEnabled func() bool
 
@@ -140,20 +140,44 @@ func (c *HybridCache[V]) scanKeys(match string) ([]string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), defaultRedisScanTimeout)
 	defer cancel()
 
-	var cursor uint64
 	keys := make([]string, 0, 1024)
-	for {
-		k, next, err := c.redis.Scan(ctx, cursor, match, 1000).Result()
-		if err != nil {
-			return keys, err
-		}
-		keys = append(keys, k...)
-		cursor = next
-		if cursor == 0 {
-			break
+	var mu sync.Mutex
+	err := ScanRedisKeys(ctx, c.redis, match, 1000, func(_ redis.Cmdable, page []string) error {
+		mu.Lock()
+		keys = append(keys, page...)
+		mu.Unlock()
+		return nil
+	})
+	return keys, err
+}
+
+// ScanRedisKeys visits pages on the primary that owns them. Cluster scans use
+// independent cursors and may call visit concurrently for different primaries.
+func ScanRedisKeys(ctx context.Context, client redis.UniversalClient, pattern string, count int64, visit func(redis.Cmdable, []string) error) error {
+	scan := func(node redis.Cmdable) error {
+		var cursor uint64
+		for {
+			keys, next, err := node.Scan(ctx, cursor, pattern, count).Result()
+			if err != nil {
+				return err
+			}
+			if len(keys) > 0 {
+				if err := visit(node, keys); err != nil {
+					return err
+				}
+			}
+			if next == 0 {
+				return nil
+			}
+			cursor = next
 		}
 	}
-	return keys, nil
+	if cluster, ok := client.(*redis.ClusterClient); ok {
+		return cluster.ForEachMaster(ctx, func(_ context.Context, node *redis.Client) error {
+			return scan(node)
+		})
+	}
+	return scan(client)
 }
 
 func (c *HybridCache[V]) Purge() error {

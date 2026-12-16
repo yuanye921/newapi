@@ -12,7 +12,6 @@ import (
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 
-	"github.com/bytedance/gopkg/util/gopool"
 	"gorm.io/gorm"
 )
 
@@ -36,6 +35,7 @@ type User struct {
 	TelegramId       string                     `json:"telegram_id" gorm:"column:telegram_id;index"`
 	VerificationCode string                     `json:"verification_code" gorm:"-:all"`                         // this field is only for Email verification, don't save it to database!
 	AccessToken      *string                    `json:"-" gorm:"type:char(32);column:access_token;uniqueIndex"` // this token is for system management
+	BatchReserved    int64                      `json:"-" gorm:"not null;default:0;->"`
 	Quota            int                        `json:"quota" gorm:"type:int;default:0"`
 	UsedQuota        int                        `json:"used_quota" gorm:"type:int;default:0;column:used_quota"` // used quota
 	RequestCount     int                        `json:"request_count" gorm:"type:int;default:0;"`               // request number
@@ -109,10 +109,8 @@ func UpdateUserSetting(userId int, setting dto.UserSetting) error {
 		return err
 	}
 	settingValue := string(settingBytes)
-	if err = DB.Model(&User{}).Where("id = ?", userId).Update("setting", settingValue).Error; err != nil {
-		return err
-	}
-	return updateUserSettingCache(userId, settingValue)
+	err = DB.Model(&User{}).Where("id = ?", userId).Update("setting", settingValue).Error
+	return finishUserWrite(userId, err)
 }
 
 // 根据用户角色生成默认的边栏配置
@@ -288,6 +286,7 @@ func GetMaxUserId() int {
 }
 
 func GetAllUsers(pageInfo *common.PageInfo) (users []*User, total int64, err error) {
+	readSeq := batchCommitSeq.Load()
 	// Start transaction
 	tx := DB.Begin()
 	if tx.Error != nil {
@@ -318,10 +317,16 @@ func GetAllUsers(pageInfo *common.PageInfo) (users []*User, total int64, err err
 		return nil, 0, err
 	}
 
+	for _, u := range users {
+		if err := u.applyAvailableQuota(readSeq); err != nil {
+			return nil, 0, err
+		}
+	}
 	return users, total, nil
 }
 
 func SearchUsers(keyword string, group string, role *int, status *int, startIdx int, num int) ([]*User, int64, error) {
+	readSeq := batchCommitSeq.Load()
 	var users []*User
 	var total int64
 	var err error
@@ -386,10 +391,16 @@ func SearchUsers(keyword string, group string, role *int, status *int, startIdx 
 		return nil, 0, err
 	}
 
+	for _, u := range users {
+		if err := u.applyAvailableQuota(readSeq); err != nil {
+			return nil, 0, err
+		}
+	}
 	return users, total, nil
 }
 
 func GetUserById(id int, selectAll bool) (*User, error) {
+	readSeq := batchCommitSeq.Load()
 	if id == 0 {
 		return nil, errors.New("id 为空！")
 	}
@@ -400,7 +411,49 @@ func GetUserById(id int, selectAll bool) (*User, error) {
 	} else {
 		err = DB.Omit("password", "access_token").First(&user, "id = ?", id).Error
 	}
+	if err == nil {
+		err = user.applyAvailableQuota(readSeq)
+	}
 	return &user, err
+}
+
+// The raw SQL row includes shared holds. Only private batches need a local
+// adjustment. Re-read through the receipt-aware snapshot if a flush overlaps.
+func (user *User) applyAvailableQuota(readSeq uint64) error {
+	user.Quota -= int(user.BatchReserved)
+	if !common.BatchUpdateEnabled || common.RedisEnabled || user.DeletedAt.Valid {
+		return nil
+	}
+	queued, active := snapshotPendingAndInFlight(BatchUpdateTypeUserQuota, user.Id)
+	if len(active) == 0 && readSeq == batchCommitSeq.Load() {
+		user.Quota += queued
+		return nil
+	}
+	quota, err := readConsistentUserQuotaSnapshot(user.Id)
+	if err == nil {
+		user.Quota = quota
+	}
+	return err
+}
+
+// OverrideUserQuota replaces the spendable balance. A peer may have already
+// reserved funds, so preserve its offset until it posts the matching debit.
+func OverrideUserQuota(id, quota int) error {
+	if common.BatchUpdateEnabled {
+		FlushBatchUpdate()
+	}
+	batchAdmission.Lock()
+	defer batchAdmission.Unlock()
+	if hasLocalPendingOrInFlight(BatchUpdateTypeUserQuota, id) || getUserInFlightRedisHold(id) != 0 {
+		return errors.New("quota update pending")
+	}
+	_, err := runWithDirectUserMutationSeq(id, func() error {
+		return DB.Model(&User{}).Where("id = ?", id).Update("quota", gorm.Expr("batch_reserved + ?", quota)).Error
+	})
+	if common.RedisEnabled {
+		_ = InvalidateUserCache(id)
+	}
+	return err
 }
 
 func GetUserIdByAffCode(affCode string) (int, error) {
@@ -428,15 +481,16 @@ func HardDeleteUserById(id int) error {
 	return user.HardDelete()
 }
 
-func inviteUser(inviterId int) (err error) {
-	user, err := GetUserById(inviterId, true)
-	if err != nil {
-		return err
+func inviteUser(inviterId int) error {
+	result := DB.Model(&User{}).Where("id = ?", inviterId).Updates(map[string]any{
+		"aff_count":   gorm.Expr("aff_count + 1"),
+		"aff_quota":   gorm.Expr("aff_quota + ?", common.QuotaForInviter),
+		"aff_history": gorm.Expr("aff_history + ?", common.QuotaForInviter),
+	})
+	if result.Error == nil && result.RowsAffected == 0 {
+		return gorm.ErrRecordNotFound
 	}
-	user.AffCount++
-	user.AffQuota += common.QuotaForInviter
-	user.AffHistoryQuota += common.QuotaForInviter
-	return DB.Save(user).Error
+	return result.Error
 }
 
 func (user *User) isInviteRewardEligible(inviterId int) bool {
@@ -474,35 +528,31 @@ func (user *User) TransferAffQuotaToQuota(quota int) error {
 		return fmt.Errorf("转移额度最小为%s！", logger.LogQuota(int(common.QuotaPerUnit)))
 	}
 
-	// 开始数据库事务
-	tx := DB.Begin()
-	if tx.Error != nil {
-		return tx.Error
+	if quota <= 0 || user.Id <= 0 {
+		return errors.New("无效的转移额度或用户")
 	}
-	defer tx.Rollback() // 确保在函数退出时事务能回滚
-
-	// 加锁查询用户以确保数据一致性
-	err := lockForUpdate(tx).First(&user, user.Id).Error
-	if err != nil {
-		return err
+	if quota >= common.MaxQuota {
+		return ErrTopUpQuotaLimitExceeded
 	}
-
-	// 再次检查用户的AffQuota是否足够
-	if user.AffQuota < quota {
+	result := DB.Model(&User{}).Where("id = ? AND aff_quota >= ? AND quota <= ?", user.Id, quota, common.MaxQuota-1-quota).
+		Updates(map[string]any{"aff_quota": gorm.Expr("aff_quota - ?", quota), "quota": gorm.Expr("quota + ?", quota)})
+	invalidateWalletAfterCredit(user.Id)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		var current User
+		if err := DB.Select("aff_quota").First(&current, user.Id).Error; err != nil {
+			return err
+		}
+		if current.AffQuota >= quota {
+			return ErrTopUpQuotaLimitExceeded
+		}
 		return errors.New("邀请额度不足！")
 	}
-
-	// 更新用户额度
 	user.AffQuota -= quota
 	user.Quota += quota
-
-	// 保存用户状态
-	if err := tx.Save(user).Error; err != nil {
-		return err
-	}
-
-	// 提交事务
-	return tx.Commit().Error
+	return nil
 }
 
 func (user *User) prepareForInsert(tx *gorm.DB) error {
@@ -523,7 +573,7 @@ func (user *User) prepareForInsert(tx *gorm.DB) error {
 // end up sharing one address. The email is normalized before check and store.
 func BindEmailToUser(user *User, email string) error {
 	email = NormalizeEmail(email)
-	if err := DB.Transaction(func(tx *gorm.DB) error {
+	err := DB.Transaction(func(tx *gorm.DB) error {
 		return withNormalizedEmailLock(tx, email, func(tx *gorm.DB) error {
 			if err := ensureEmailAvailableWithTx(tx, email, user.Id); err != nil {
 				return err
@@ -531,10 +581,8 @@ func BindEmailToUser(user *User, email string) error {
 			user.Email = email
 			return user.UpdateWithTx(tx, false)
 		})
-	}); err != nil {
-		return err
-	}
-	return updateUserCache(*user)
+	})
+	return finishUserWrite(user.Id, err)
 }
 
 func ensureEmailAvailableWithTx(tx *gorm.DB, email string, excludeUserID int) error {
@@ -671,10 +719,8 @@ func (user *User) FinalizeOAuthUserCreation(inviterId int) {
 }
 
 func (user *User) Update(updatePassword bool) error {
-	if err := user.UpdateWithTx(DB, updatePassword); err != nil {
-		return err
-	}
-	return updateUserCache(*user)
+	err := user.UpdateWithTx(DB, updatePassword)
+	return finishUserWrite(user.Id, err)
 }
 
 func (user *User) UpdateWithTx(tx *gorm.DB, updatePassword bool) error {
@@ -697,10 +743,8 @@ func (user *User) UpdateWithTx(tx *gorm.DB, updatePassword bool) error {
 }
 
 func (user *User) Edit(updatePassword bool) error {
-	if err := user.EditWithTx(DB, updatePassword); err != nil {
-		return err
-	}
-	return updateUserCache(*user)
+	err := user.EditWithTx(DB, updatePassword)
+	return finishUserWrite(user.Id, err)
 }
 
 func (user *User) EditWithTx(tx *gorm.DB, updatePassword bool) error {
@@ -753,37 +797,44 @@ func (user *User) ClearBinding(bindingType string) error {
 		return errors.New("invalid binding type")
 	}
 
-	if err := DB.Model(&User{}).Where("id = ?", user.Id).Update(column, "").Error; err != nil {
-		return err
+	err := DB.Model(&User{}).Where("id = ?", user.Id).Update(column, "").Error
+	if err == nil {
+		err = DB.Where("id = ?", user.Id).First(user).Error
 	}
-
-	if err := DB.Where("id = ?", user.Id).First(user).Error; err != nil {
-		return err
-	}
-
-	return updateUserCache(*user)
+	return finishUserWrite(user.Id, err)
 }
 
 func (user *User) Delete() error {
 	if user.Id == 0 {
 		return errors.New("id 为空！")
 	}
-	if err := DB.Delete(user).Error; err != nil {
+	err := DB.Delete(user).Error
+	cacheErr := InvalidateUserCache(user.Id)
+	if tokenErr := InvalidateUserTokensCache(user.Id); tokenErr != nil {
+		common.SysError(fmt.Sprintf("failed to invalidate token caches after deleting user %d: %v", user.Id, tokenErr))
+	}
+	if err != nil {
 		return err
 	}
-
-	// 清除缓存
-	return invalidateUserCache(user.Id)
+	return cacheErr
 }
 
 func (user *User) HardDelete() error {
 	if user.Id == 0 {
 		return errors.New("id 为空！")
 	}
+	if common.RedisEnabled {
+		if err := ensureBatchIdempotencyReady(DB); err != nil {
+			return err
+		}
+	}
 	var tokens []Token
 	err := DB.Transaction(func(tx *gorm.DB) error {
 		if common.RedisEnabled {
-			if err := tx.Unscoped().Select("id", commonKeyCol).Where("user_id = ?", user.Id).Find(&tokens).Error; err != nil {
+			if err := lockForUpdate(tx).Unscoped().Select("id", commonKeyCol).Where("user_id = ?", user.Id).Find(&tokens).Error; err != nil {
+				return err
+			}
+			if err := rememberDeletedTokenCaches(tx, tokens); err != nil {
 				return err
 			}
 		}
@@ -792,16 +843,27 @@ func (user *User) HardDelete() error {
 		}
 		return tx.Unscoped().Delete(user).Error
 	})
-	if err != nil {
-		return err
+	if len(tokens) > 0 {
+		// The transaction may have committed despite a lost response. A
+		// successful invalidation clears the mirror, a failure retains the
+		// derived address in both the local journal and database.
+		redisDirtyMu.Lock()
+		for _, token := range tokens {
+			redisDirtyTokens[token.Id] = true
+		}
+		redisDirtyMu.Unlock()
+		if tokErr := invalidateTokensCache(tokens); tokErr != nil {
+			common.SysError(fmt.Sprintf("failed to invalidate token cache after hard deleting user %d: %v", user.Id, tokErr))
+		}
+	} else if err != nil && common.RedisEnabled {
+		if tokErr := InvalidateUserTokensCache(user.Id); tokErr != nil {
+			common.SysError(fmt.Sprintf("failed to invalidate token cache after failed hard delete of user %d: %v", user.Id, tokErr))
+		}
 	}
-	if err := invalidateTokensCache(tokens); err != nil {
-		common.SysError(fmt.Sprintf("failed to invalidate token cache after hard deleting user %d: %v", user.Id, err))
+	if cacheErr := InvalidateUserCache(user.Id); cacheErr != nil {
+		common.SysError(fmt.Sprintf("failed to invalidate user cache after hard deleting user %d: %v", user.Id, cacheErr))
 	}
-	if err := invalidateUserCache(user.Id); err != nil {
-		common.SysError(fmt.Sprintf("failed to invalidate user cache after hard deleting user %d: %v", user.Id, err))
-	}
-	return nil
+	return err
 }
 
 func deleteUserAuthenticationData(tx *gorm.DB, userId int) error {
@@ -1002,32 +1064,24 @@ func ValidateAccessToken(token string) (*User, error) {
 	return user, nil
 }
 
-// GetUserQuota gets quota from Redis first, falls back to DB if needed
+var ErrInsufficientUserQuota = errors.New("insufficient user quota")
+
+// GetUserQuota gets quota from Redis first (via HSETNX-safe GetUserCache), falls back to DB if needed.
+// It never spawns an unconditional HSET overwrite on Quota that could clobber newer atomic deductions.
 func GetUserQuota(id int, fromDB bool) (quota int, err error) {
-	defer func() {
-		// Update Redis cache asynchronously on successful DB read
-		if shouldUpdateRedis(fromDB, err) {
-			gopool.Go(func() {
-				if err := updateUserQuotaCache(id, quota); err != nil {
-					common.SysLog("failed to update user quota cache: " + err.Error())
-				}
-			})
+	if common.RedisEnabled && isUserRedisDirty(id) {
+		if delErr := invalidateUserCache(id); delErr == nil {
+			clearUserRedisDirty(id)
 		}
-	}()
-	if !fromDB && common.RedisEnabled {
+	}
+	if !fromDB && common.RedisEnabled && !isUserRedisDirty(id) {
 		quota, err := getUserQuotaCache(id)
 		if err == nil {
 			return quota, nil
 		}
 		// Don't return error - fall through to DB
 	}
-	fromDB = true
-	err = DB.Model(&User{}).Where("id = ?", id).Select("quota").Find(&quota).Error
-	if err != nil {
-		return 0, err
-	}
-
-	return quota, nil
+	return readConsistentUserQuotaSnapshot(id)
 }
 
 func GetUserUsedQuota(id int) (quota int, err error) {
@@ -1042,16 +1096,6 @@ func GetUserEmail(id int) (email string, err error) {
 
 // GetUserGroup gets group from Redis first, falls back to DB if needed
 func GetUserGroup(id int, fromDB bool) (group string, err error) {
-	defer func() {
-		// Update Redis cache asynchronously on successful DB read
-		if shouldUpdateRedis(fromDB, err) {
-			gopool.Go(func() {
-				if err := updateUserGroupCache(id, group); err != nil {
-					common.SysLog("failed to update user group cache: " + err.Error())
-				}
-			})
-		}
-	}()
 	if !fromDB && common.RedisEnabled {
 		group, err := getUserGroupCache(id)
 		if err == nil {
@@ -1059,7 +1103,6 @@ func GetUserGroup(id int, fromDB bool) (group string, err error) {
 		}
 		// Don't return error - fall through to DB
 	}
-	fromDB = true
 	err = DB.Model(&User{}).Where("id = ?", id).Select(commonGroupCol).Find(&group).Error
 	if err != nil {
 		return "", err
@@ -1071,16 +1114,6 @@ func GetUserGroup(id int, fromDB bool) (group string, err error) {
 // GetUserSetting gets setting from Redis first, falls back to DB if needed
 func GetUserSetting(id int, fromDB bool) (settingMap dto.UserSetting, err error) {
 	var setting string
-	defer func() {
-		// Update Redis cache asynchronously on successful DB read
-		if shouldUpdateRedis(fromDB, err) {
-			gopool.Go(func() {
-				if err := updateUserSettingCache(id, setting); err != nil {
-					common.SysLog("failed to update user setting cache: " + err.Error())
-				}
-			})
-		}
-	}()
 	if !fromDB && common.RedisEnabled {
 		setting, err := getUserSettingCache(id)
 		if err == nil {
@@ -1088,7 +1121,6 @@ func GetUserSetting(id int, fromDB bool) (settingMap dto.UserSetting, err error)
 		}
 		// Don't return error - fall through to DB
 	}
-	fromDB = true
 	// can be nil setting
 	var safeSetting sql.NullString
 	err = DB.Model(&User{}).Where("id = ?", id).Select("setting").Find(&safeSetting).Error
@@ -1110,50 +1142,388 @@ func IncreaseUserQuota(id int, quota int, db bool) (err error) {
 	if quota < 0 {
 		return errors.New("quota 不能为负数！")
 	}
-	gopool.Go(func() {
-		err := cacheIncrUserQuota(id, int64(quota))
-		if err != nil {
-			common.SysLog("failed to increase user quota: " + err.Error())
+	if !db {
+		if ok, opSeq, batchErr := tryAddBatchRecordWithSeq(BatchUpdateTypeUserQuota, id, quota); batchErr != nil {
+			return batchErr
+		} else if ok {
+			if common.RedisEnabled {
+				if cacheErr := cacheIncrUserQuotaAtSeq(id, int64(quota), opSeq); cacheErr != nil {
+					markUserRedisDirty(id)
+					common.SysLog("failed to increase user quota: " + cacheErr.Error())
+				}
+			}
+			return nil
 		}
-	})
-	if !db && common.BatchUpdateEnabled {
-		addNewRecord(BatchUpdateTypeUserQuota, id, quota)
-		return nil
 	}
-	return increaseUserQuota(id, quota)
+	opSeq, err := runWithDirectUserMutationSeq(id, func() error {
+		return increaseUserQuota(id, quota)
+	})
+	if err != nil {
+		if common.RedisEnabled {
+			if delErr := invalidateUserCache(id); delErr != nil {
+				markUserRedisDirty(id)
+			}
+		}
+		return err
+	}
+	if common.RedisEnabled {
+		if cacheErr := cacheIncrUserQuotaAtSeq(id, int64(quota), opSeq); cacheErr != nil {
+			markUserRedisDirty(id)
+			common.SysLog("failed to increase user quota: " + cacheErr.Error())
+		}
+	}
+	return nil
 }
 
 func increaseUserQuota(id int, quota int) (err error) {
-	err = DB.Model(&User{}).Where("id = ?", id).Update("quota", gorm.Expr("quota + ?", quota)).Error
-	if err != nil {
-		return err
+	res := DB.Unscoped().Model(&User{}).Where("id = ?", id).Update("quota", gorm.Expr("quota + ?", quota))
+	if res.Error != nil {
+		return res.Error
 	}
-	return err
+	if res.RowsAffected == 0 {
+		return errBatchTargetNotFound
+	}
+	return nil
 }
 
 func DecreaseUserQuota(id int, quota int, db bool) (err error) {
 	if quota < 0 {
 		return errors.New("quota 不能为负数！")
 	}
-	gopool.Go(func() {
-		err := cacheDecrUserQuota(id, int64(quota))
-		if err != nil {
-			common.SysLog("failed to decrease user quota: " + err.Error())
-		}
-	})
-	if !db && common.BatchUpdateEnabled {
-		addNewRecord(BatchUpdateTypeUserQuota, id, -quota)
-		return nil
+	if !common.RedisEnabled && common.BatchUpdateEnabled {
+		mu := lockQuotaShard(id)
+		defer mu.Unlock()
 	}
-	return decreaseUserQuota(id, quota)
+	if !db {
+		if ok, opSeq, batchErr := tryAddBatchRecordWithSeq(BatchUpdateTypeUserQuota, id, -quota); batchErr != nil {
+			return batchErr
+		} else if ok {
+			if common.RedisEnabled {
+				if cacheErr := cacheDecrUserQuotaAtSeq(id, int64(quota), opSeq); cacheErr != nil {
+					markUserRedisDirty(id)
+					common.SysLog("failed to decrease user quota: " + cacheErr.Error())
+				}
+			}
+			return nil
+		}
+	}
+	opSeq, err := runWithDirectUserMutationSeq(id, func() error {
+		return decreaseUserQuota(id, quota)
+	})
+	if err != nil {
+		if common.RedisEnabled {
+			if delErr := invalidateUserCache(id); delErr != nil {
+				markUserRedisDirty(id)
+			}
+		}
+		return err
+	}
+	if common.RedisEnabled {
+		if cacheErr := cacheDecrUserQuotaAtSeq(id, int64(quota), opSeq); cacheErr != nil {
+			markUserRedisDirty(id)
+			common.SysLog("failed to decrease user quota: " + cacheErr.Error())
+		}
+	}
+	return nil
+}
+
+// PreConsumeUserQuota atomically checks that the user's available quota >= quota and deducts it.
+// On insufficient balance it returns (currentRemaining, ErrInsufficientUserQuota) without modifying balance.
+func PreConsumeUserQuota(id int, quota int) (int, error) {
+	return ReserveUserQuotaWithOverdraft(id, quota, 0)
+}
+
+// ReserveUserQuotaWithOverdraft atomically checks that (available - quota) >= -maxOverdraft and deducts quota.
+func ReserveUserQuotaWithOverdraft(id int, quota int, maxOverdraft int) (int, error) {
+	if quota < 0 {
+		return 0, errors.New("quota 不能为负数！")
+	}
+	if maxOverdraft < 0 {
+		maxOverdraft = 0
+	}
+	minAfter := -maxOverdraft
+	if quota == 0 {
+		current, err := GetUserQuota(id, false)
+		if err != nil {
+			return 0, err
+		}
+		if current <= minAfter {
+			return current, ErrInsufficientUserQuota
+		}
+		return current, nil
+	}
+
+	minBefore := quota - maxOverdraft
+
+	conditionalDBDeduct := func() (int, bool, error) {
+		res := DB.Model(&User{}).Where("id = ? AND status = ? AND quota - batch_reserved >= ?", id, common.UserStatusEnabled, minBefore).Update("quota", gorm.Expr("quota - ?", quota))
+		if res.Error != nil {
+			return 0, false, res.Error
+		}
+		if res.RowsAffected == 0 {
+			current, dbErr := GetUserQuota(id, true)
+			if dbErr != nil {
+				return 0, false, dbErr
+			}
+			return current, false, nil
+		}
+		return 0, true, nil
+	}
+
+	if common.RedisEnabled && isUserRedisDirty(id) {
+		if delErr := invalidateUserCache(id); delErr == nil {
+			clearUserRedisDirty(id)
+		}
+	}
+
+	// Redis can restore an older, valid-looking hash without returning any
+	// errors. Confirm a batch reservation against SQL plus the local ledger.
+	held := false
+	var cachedRemaining int
+	releaseHold := func() {
+		if held {
+			held = false
+			releaseUserInFlightRedisHold(id, quota)
+		}
+	}
+	invalidate := func() {
+		if !common.RedisEnabled {
+			return
+		}
+		if err := invalidateUserCache(id); err != nil {
+			markUserRedisDirty(id)
+		} else {
+			clearUserRedisDirty(id)
+		}
+	}
+	if common.RedisEnabled && !isUserRedisDirty(id) {
+		cacheKey := getUserCacheKey(id)
+		if !isUserRedisDirty(id) {
+			defer releaseHold()
+			var balance int64
+			var err error
+			status := common.RedisQuotaCacheMiss
+			if common.QuotaHashMayExist(cacheKey) && addUserInFlightRedisHold(id, quota) {
+				held = true
+				status, balance, err = cacheAtomicDecrUserQuotaWithMin(id, int64(quota), int64(minAfter))
+			}
+			if err == nil && status == common.RedisQuotaCacheMiss {
+				releaseHold()
+				refillMu := lockQuotaShard(id)
+				fill := common.BeginQuotaCacheFill(cacheKey)
+				readEpoch := currentUserCacheEpoch(id)
+				baseSnapshot, snapSeq, dbErr := readConsistentUserBaseSnapshot(id)
+				if dbErr != nil {
+					refillMu.Unlock()
+					return 0, dbErr
+				}
+				fill.Publish(baseSnapshot, readEpoch, snapSeq, quotaSnapshotGuard(id, false, readEpoch, snapSeq), "Quota")
+				refillMu.Unlock()
+				if fill != nil && addUserInFlightRedisHold(id, quota) {
+					held = true
+					status, balance, err = cacheAtomicDecrUserQuotaWithMin(id, int64(quota), int64(minAfter))
+				}
+			}
+			if err == nil {
+				switch status {
+				case common.RedisQuotaInsufficient:
+					return int(balance), ErrInsufficientUserQuota
+				case common.RedisQuotaDeductOK:
+					cachedRemaining = int(balance)
+				}
+			} else {
+				markUserRedisDirty(id)
+				common.SysLog("redis quota reserve fallback: " + err.Error())
+			}
+			if err != nil || status != common.RedisQuotaDeductOK {
+				releaseHold()
+			}
+		}
+	}
+
+	if held {
+		queued, _, batchErr := enqueueQuotaDeltaReleasingHold(BatchUpdateTypeUserQuota, id, -quota, quota, &minAfter)
+		if batchErr != nil {
+			invalidate()
+			if errors.Is(batchErr, ErrInsufficientUserQuota) {
+				// A restored Redis balance may have overstated the amount
+				// available for a capped final charge.
+				current, err := readConsistentUserQuotaSnapshot(id)
+				if err != nil {
+					return 0, err
+				}
+				return current, batchErr
+			}
+			return 0, batchErr
+		}
+		if queued {
+			held = false
+			bumpUserCacheEpoch(id)
+			return cachedRemaining, nil
+		}
+	}
+
+	if shouldUseBatchQueue() {
+		enqueued, nextBalance, batchErr := func() (bool, int, error) {
+			mu := lockQuotaShard(id)
+			defer mu.Unlock()
+
+			if !shouldUseBatchQueue() {
+				return false, 0, nil
+			}
+			available, err := readConsistentUserQuotaSnapshotInternal(id, !held)
+			if err != nil {
+				return false, 0, err
+			}
+			if (maxOverdraft == 0 && available <= 0) || available < minBefore {
+				return false, available, ErrInsufficientUserQuota
+			}
+			queued, _, err := enqueueQuotaDeltaReleasingHold(BatchUpdateTypeUserQuota, id, -quota, 0, &minAfter)
+			if errors.Is(err, ErrInsufficientUserQuota) {
+				remaining, readErr := readConsistentUserQuotaSnapshot(id)
+				if readErr != nil {
+					return false, 0, readErr
+				}
+				return false, remaining, err
+			}
+			if !queued || err != nil {
+				return false, 0, err
+			}
+			remaining := available - quota
+			invalidate()
+			releaseHold()
+			return true, remaining, nil
+		}()
+		if batchErr != nil {
+			if held {
+				invalidate()
+			}
+			return nextBalance, batchErr
+		}
+		if enqueued {
+			return nextBalance, nil
+		}
+	}
+
+	if hasUnflushedDebitOnShutdown(BatchUpdateTypeUserQuota, id) {
+		if held {
+			invalidate()
+		}
+		return 0, errors.New("quota debit pending during shutdown")
+	}
+	current, ok, dbErr := conditionalDBDeduct()
+	if dbErr != nil {
+		if held {
+			invalidate()
+		}
+		return 0, dbErr
+	}
+	if !ok {
+		invalidate()
+		return current, ErrInsufficientUserQuota
+	}
+	if held {
+		bumpUserCacheEpoch(id)
+		return cachedRemaining, nil
+	}
+	invalidate()
+	return 0, nil
+}
+
+// A purchase and a settlement must see the same reservations. Lock the row
+// before reading receipts or other tables on this transaction.
+func runLockedWalletTransaction(id int, includeDeleted bool, fn func(*gorm.DB, int64) error) error {
+	return runWalletTokenTransaction(id, 0, includeDeleted, fn)
+}
+
+func runWalletTokenTransaction(id, tokenID int, includeDeleted bool, fn func(*gorm.DB, int64) error) error {
+	if !common.RedisEnabled && common.BatchUpdateEnabled {
+		// Acquire distinct shards in a stable order, including when the
+		// wallet and token IDs hash to the same shard.
+		a, b := id%len(atomicQuotaShardLocks), id%len(atomicQuotaShardLocks)
+		if tokenID > 0 {
+			b = tokenID % len(atomicQuotaShardLocks)
+		}
+		first := lockQuotaShard(min(a, b))
+		defer first.Unlock()
+		if a != b {
+			second := lockQuotaShard(max(a, b))
+			defer second.Unlock()
+		}
+		if err := ensureBatchIdempotencyReady(DB); err != nil {
+			return err
+		}
+	}
+	if hasUnflushedDebitOnShutdown(BatchUpdateTypeUserQuota, id) {
+		return errors.New("wallet debit pending during shutdown")
+	}
+	if tokenID > 0 && hasUnflushedDebitOnShutdown(BatchUpdateTypeTokenQuota, tokenID) {
+		return errors.New("token debit pending during shutdown")
+	}
+	_, err := runWithDirectUserMutationSeq(id, func() error {
+		return DB.Transaction(func(tx *gorm.DB) error {
+			var wallet User
+			query := lockForUpdate(tx).Select("quota", "batch_reserved")
+			if includeDeleted {
+				query = query.Unscoped()
+			}
+			if err := query.First(&wallet, "id = ?", id).Error; err != nil {
+				return err
+			}
+			available, err := settlementAvailableQuota(tx, BatchUpdateTypeUserQuota, id, wallet.Quota, wallet.BatchReserved)
+			if err != nil {
+				return err
+			}
+			return fn(tx, available)
+		})
+	})
+	return err
+}
+
+// DeductUserQuotaCappedAtOverdraft atomically deducts up to requestedDelta without letting
+// the user's balance drop below -maxOverdraft (unless already below, in which case 0 is deducted).
+func DeductUserQuotaCappedAtOverdraft(id int, requestedDelta int, maxOverdraft int) (int, error) {
+	if requestedDelta <= 0 {
+		return 0, nil
+	}
+	if id <= 0 || requestedDelta > common.MaxQuota {
+		return 0, errors.New("invalid wallet settlement")
+	}
+	maxOverdraft = min(max(maxOverdraft, 0), common.MaxQuota)
+	charged := 0
+	err := runLockedWalletTransaction(id, true, func(tx *gorm.DB, available int64) error {
+		room := available + int64(maxOverdraft)
+		if room <= 0 {
+			return nil
+		}
+		charged = int(min(room, int64(requestedDelta)))
+		res := tx.Unscoped().Model(&User{}).Where("id = ?", id).Update("quota", gorm.Expr("quota - ?", charged))
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected != 1 {
+			return errBatchTargetNotFound
+		}
+		return nil
+	})
+	if common.RedisEnabled {
+		_ = InvalidateUserCache(id)
+	}
+	if err != nil {
+		return 0, err
+	}
+	return charged, nil
 }
 
 func decreaseUserQuota(id int, quota int) (err error) {
-	err = DB.Model(&User{}).Where("id = ?", id).Update("quota", gorm.Expr("quota - ?", quota)).Error
-	if err != nil {
-		return err
+	res := DB.Unscoped().Model(&User{}).Where("id = ?", id).Update("quota", gorm.Expr("quota - ?", quota))
+	if res.Error != nil {
+		return res.Error
 	}
-	return err
+	if res.RowsAffected == 0 {
+		return errBatchTargetNotFound
+	}
+	return nil
 }
 
 func DeltaUpdateUserQuota(id int, delta int) (err error) {
@@ -1184,12 +1554,21 @@ func UpdateUserLastLoginAt(id int) {
 }
 
 func UpdateUserUsedQuotaAndRequestCount(id int, quota int) {
-	if common.BatchUpdateEnabled {
-		addNewRecord(BatchUpdateTypeUsedQuota, id, quota)
-		addNewRecord(BatchUpdateTypeRequestCount, id, 1)
+	usedQueued := tryAddBatchRecord(BatchUpdateTypeUsedQuota, id, quota)
+	reqQueued := tryAddBatchRecord(BatchUpdateTypeRequestCount, id, 1)
+	if usedQueued && reqQueued {
 		return
 	}
-	updateUserUsedQuotaAndRequestCount(id, quota, 1)
+	if !usedQueued && !reqQueued {
+		updateUserUsedQuotaAndRequestCount(id, quota, 1)
+		return
+	}
+	if !usedQueued {
+		updateUserUsedQuota(id, quota)
+	}
+	if !reqQueued {
+		updateUserRequestCount(id, 1)
+	}
 }
 
 func updateUserUsedQuotaAndRequestCount(id int, quota int, count int) {
@@ -1210,9 +1589,9 @@ func updateUserUsedQuotaAndRequestCount(id int, quota int, count int) {
 	//}
 }
 
-func updateUserQuotaUsedQuotaAndRequestCount(id int, quota int, usedQuota int, requestCount int) {
+func updateUserQuotaUsedQuotaAndRequestCount(id int, quota int, usedQuota int, requestCount int) error {
 	if quota == 0 && usedQuota == 0 && requestCount == 0 {
-		return
+		return nil
 	}
 
 	err := DB.Model(&User{}).Where("id = ?", id).Updates(
@@ -1225,6 +1604,7 @@ func updateUserQuotaUsedQuotaAndRequestCount(id int, quota int, usedQuota int, r
 	if err != nil {
 		common.SysLog("failed to batch update user quota, used quota and request count: " + err.Error())
 	}
+	return err
 }
 
 func updateUserUsedQuota(id int, quota int) {
@@ -1247,16 +1627,6 @@ func updateUserRequestCount(id int, count int) {
 
 // GetUsernameById gets username from Redis first, falls back to DB if needed
 func GetUsernameById(id int, fromDB bool) (username string, err error) {
-	defer func() {
-		// Update Redis cache asynchronously on successful DB read
-		if shouldUpdateRedis(fromDB, err) {
-			gopool.Go(func() {
-				if err := updateUserNameCache(id, username); err != nil {
-					common.SysLog("failed to update user name cache: " + err.Error())
-				}
-			})
-		}
-	}()
 	if !fromDB && common.RedisEnabled {
 		username, err := getUserNameCache(id)
 		if err == nil {
@@ -1264,7 +1634,6 @@ func GetUsernameById(id int, fromDB bool) (username string, err error) {
 		}
 		// Don't return error - fall through to DB
 	}
-	fromDB = true
 	err = DB.Model(&User{}).Where("id = ?", id).Select("username").Find(&username).Error
 	if err != nil {
 		return "", err

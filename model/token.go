@@ -7,7 +7,6 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
-	"github.com/bytedance/gopkg/util/gopool"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -79,6 +78,7 @@ type Token struct {
 	CreatedTime        int64          `json:"created_time" gorm:"bigint"`
 	AccessedTime       int64          `json:"accessed_time" gorm:"bigint"`
 	ExpiredTime        int64          `json:"expired_time" gorm:"bigint;default:-1"` // -1 means never expired
+	BatchReserved      int64          `json:"-" gorm:"not null;default:0;->"`
 	RemainQuota        int            `json:"remain_quota" gorm:"default:0"`
 	UnlimitedQuota     bool           `json:"unlimited_quota"`
 	ModelLimitsEnabled bool           `json:"model_limits_enabled"`
@@ -141,7 +141,11 @@ func GetAllUserTokens(userId int, startIdx int, num int, sortOptions ...TokenSor
 	var tokens []*Token
 	var err error
 	order := resolveTokenSortOptions(sortOptions)
+	readSeq := batchCommitSeq.Load()
 	err = order.Apply(DB.Where("user_id = ?", userId)).Limit(num).Offset(startIdx).Find(&tokens).Error
+	if err == nil {
+		err = applyAvailableTokenBalances(tokens, readSeq)
+	}
 	return tokens, err
 }
 
@@ -245,12 +249,77 @@ func SearchUserTokens(userId int, keyword string, token string, offset int, limi
 
 	// 再分页查数据
 	order := resolveTokenSortOptions(sortOptions)
+	readSeq := batchCommitSeq.Load()
 	err = order.Apply(baseQuery).Offset(offset).Limit(limit).Find(&tokens).Error
 	if err != nil {
 		common.SysError("failed to search tokens: " + err.Error())
 		return nil, 0, errors.New("搜索令牌失败")
 	}
+	if err := applyAvailableTokenBalances(tokens, readSeq); err != nil {
+		return nil, 0, err
+	}
 	return tokens, total, nil
+}
+
+func applyAvailableTokenBalances(tokens []*Token, readSeq uint64) error {
+	for _, token := range tokens {
+		delta := -int(token.BatchReserved)
+		if common.BatchUpdateEnabled && !common.RedisEnabled {
+			queued, active := snapshotPendingAndInFlight(BatchUpdateTypeTokenQuota, token.Id)
+			if len(active) != 0 || readSeq != batchCommitSeq.Load() {
+				fresh, _, _, err := readConsistentTokenSnapshot(token.Id)
+				if err != nil {
+					return err
+				}
+				token.RemainQuota, token.UsedQuota = fresh.RemainQuota, fresh.UsedQuota
+				continue
+			}
+			delta += queued
+		}
+		token.RemainQuota += delta
+		token.UsedQuota -= delta
+	}
+	return nil
+}
+
+// A cached exhausted token may have been credited, disabled or removed since
+// the snapshot. Only the current row and its spendable balance can enable it.
+func recoverExhaustedToken(id int, key string) (*Token, error) {
+	var current Token
+	err := runLockedTokenTransaction(id, func(tx *gorm.DB) error {
+		if err := lockForUpdate(tx).Where("id = ?", id).First(&current).Error; err != nil {
+			return err
+		}
+		if current.Key != key {
+			return gorm.ErrRecordNotFound
+		}
+		available, err := settlementAvailableQuota(tx, BatchUpdateTypeTokenQuota, id, current.RemainQuota, current.BatchReserved)
+		if err != nil {
+			return err
+		}
+		current.UsedQuota += current.RemainQuota - int(available)
+		current.RemainQuota = int(available)
+		if current.Status != common.TokenStatusExhausted || (!current.UnlimitedQuota && available <= 0) ||
+			(current.ExpiredTime != -1 && current.ExpiredTime < common.GetTimestamp()) {
+			return nil
+		}
+		res := tx.Model(&Token{}).Where("id = ? AND status = ?", id, common.TokenStatusExhausted).
+			UpdateColumn("status", common.TokenStatusEnabled)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected != 1 {
+			return gorm.ErrRecordNotFound
+		}
+		current.Status = common.TokenStatusEnabled
+		return nil
+	})
+	if common.RedisEnabled {
+		if delErr := invalidateTokenCache(id, key); delErr != nil {
+			markTokenRedisDirty(id)
+		}
+	}
+	return &current, err
 }
 
 func ValidateUserToken(key string) (token *Token, err error) {
@@ -258,16 +327,18 @@ func ValidateUserToken(key string) (token *Token, err error) {
 		return nil, ErrTokenNotProvided
 	}
 	token, err = GetTokenByKey(key, false)
+	if err == nil && token.Status == common.TokenStatusExhausted && (token.UnlimitedQuota || token.RemainQuota > 0) {
+		token, err = recoverExhaustedToken(token.Id, normalizeRawTokenKey(key))
+	}
 	if err == nil {
-		if token.Status == common.TokenStatusExhausted ||
-			token.Status == common.TokenStatusExpired ||
-			token.Status != common.TokenStatusEnabled {
+		if token.Status != common.TokenStatusEnabled {
 			return token, ErrTokenInvalid
 		}
 		if token.ExpiredTime != -1 && token.ExpiredTime < common.GetTimestamp() {
 			if !common.RedisEnabled {
 				token.Status = common.TokenStatusExpired
-				err := token.SelectUpdate()
+				err := DB.Model(&Token{}).Where("id = ? AND status = ? AND expired_time = ?", token.Id, common.TokenStatusEnabled, token.ExpiredTime).
+					UpdateColumn("status", token.Status).Error
 				if err != nil {
 					common.SysLog("failed to update token status" + err.Error())
 				}
@@ -275,9 +346,12 @@ func ValidateUserToken(key string) (token *Token, err error) {
 			return token, ErrTokenInvalid
 		}
 		if !token.UnlimitedQuota && token.RemainQuota <= 0 {
-			if !common.RedisEnabled {
+			// Do not persist TokenStatusExhausted while batch updates are active or un-flushed,
+			// because temporary in-memory pre-consume holds may be refunded shortly after.
+			if !common.RedisEnabled && !shouldUseBatchQueue() && getPendingBatchDelta(BatchUpdateTypeTokenQuota, token.Id) == 0 {
 				token.Status = common.TokenStatusExhausted
-				err := token.SelectUpdate()
+				err := DB.Model(&Token{}).Where("id = ? AND status = ? AND unlimited_quota = ? AND remain_quota - batch_reserved <= 0",
+					token.Id, common.TokenStatusEnabled, false).UpdateColumn("status", token.Status).Error
 				if err != nil {
 					common.SysLog("failed to update token status" + err.Error())
 				}
@@ -297,103 +371,191 @@ func GetTokenByIds(id int, userId int) (*Token, error) {
 	if id == 0 || userId == 0 {
 		return nil, errors.New("id 或 userId 为空！")
 	}
-	token := Token{Id: id, UserId: userId}
-	var err error = nil
-	err = DB.First(&token, "id = ? and user_id = ?", id, userId).Error
-	return &token, err
+	token, _, _, err := readConsistentTokenSnapshot(id)
+	if err != nil {
+		return nil, err
+	}
+	if token.UserId != userId {
+		return nil, gorm.ErrRecordNotFound
+	}
+	return &token, nil
+}
+
+var ErrInsufficientTokenQuota = errors.New("insufficient token quota")
+
+func applyPendingTokenQuotaDelta(token *Token) {
+	if token == nil {
+		return
+	}
+	pending := getPendingBatchDelta(BatchUpdateTypeTokenQuota, token.Id)
+	token.RemainQuota += pending
+	token.UsedQuota -= pending
 }
 
 func GetTokenById(id int) (*Token, error) {
 	if id == 0 {
 		return nil, errors.New("id 为空！")
 	}
-	token := Token{Id: id}
-	var err error = nil
-	err = DB.First(&token, "id = ?", id).Error
-	if shouldUpdateRedis(true, err) {
-		gopool.Go(func() {
-			if err := cacheSetToken(token); err != nil {
-				common.SysLog("failed to update user status cache: " + err.Error())
-			}
-		})
+	if common.RedisEnabled && !isTokenRedisDirty(id) {
+		// Resolve the cache identity first, then acquire the ticket before
+		// reading the balance and status used to populate it.
+		var identity Token
+		if err := DB.Select(commonKeyCol).First(&identity, id).Error; err != nil {
+			return nil, err
+		}
+		return readTokenForCache(id, identity.Key)
 	}
+	token, _, _, err := readConsistentTokenSnapshot(id)
 	return &token, err
 }
 
 func GetTokenByKey(key string, fromDB bool) (token *Token, err error) {
-	defer func() {
-		// Update Redis cache asynchronously on successful DB read
-		if shouldUpdateRedis(fromDB, err) && token != nil {
-			gopool.Go(func() {
-				if err := cacheSetToken(*token); err != nil {
-					common.SysLog("failed to update user status cache: " + err.Error())
+	key = normalizeRawTokenKey(key)
+	if !fromDB {
+		if isInvalidTokenNegativeCached(key) {
+			return nil, gorm.ErrRecordNotFound
+		}
+		if common.RedisEnabled && ensureRedisCacheTrusted() {
+			// Try Redis first
+			cachedToken, cacheErr := cacheGetTokenByKey(key)
+			if cacheErr == nil {
+				if !isTokenRedisDirty(cachedToken.Id) {
+					return cachedToken, nil
 				}
-			})
+				if delErr := invalidateTokenCache(cachedToken.Id, key); delErr == nil {
+					clearTokenRedisDirty(cachedToken.Id)
+				}
+			}
+			// Don't return error - fall through to DB
 		}
-	}()
-	if !fromDB && common.RedisEnabled {
-		// Try Redis first
-		token, err := cacheGetTokenByKey(key)
-		if err == nil {
-			return token, nil
-		}
-		// Don't return error - fall through to DB
 	}
-	fromDB = true
-	err = DB.Where(commonKeyCol+" = ?", key).First(&token).Error
-	return token, err
+	token, err = readConsistentTokenByKeySnapshot(key)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			recordInvalidTokenNegativeCache(key)
+		}
+		return nil, err
+	}
+	return token, nil
 }
 
 func (token *Token) Insert() error {
 	var err error
 	err = DB.Create(token).Error
+	if err == nil {
+		clearInvalidTokenNegativeCache(token.Key)
+	}
 	return err
 }
 
-// Update Make sure your token's fields is completed, because this will update non-zero values
-func (token *Token) Update() (err error) {
-	defer func() {
-		if shouldUpdateRedis(true, err) {
-			gopool.Go(func() {
-				err := cacheSetToken(*token)
-				if err != nil {
-					common.SysLog("failed to update token cache: " + err.Error())
-				}
-			})
-		}
-	}()
-	err = DB.Model(token).Select("name", "status", "expired_time", "remain_quota", "unlimited_quota",
-		"model_limits_enabled", "model_limits", "allow_ips", "group", "cross_group_retry").Updates(token).Error
-	return err
+// Update saves token settings without replacing the accounting columns.
+func (token *Token) Update() error {
+	return token.updateSettings(nil, true)
 }
+
+// UpdateWithQuota applies an explicit limit edit only to the balance the caller read.
+func (token *Token) UpdateWithQuota(newRemain *int) error {
+	return token.updateSettings(newRemain, false)
+}
+
+func (token *Token) updateSettings(newRemain *int, updateStatus bool) error {
+	adjust := newRemain != nil
+	if common.BatchUpdateEnabled {
+		queued, inFlight := snapshotPendingAndInFlight(BatchUpdateTypeTokenQuota, token.Id)
+		if adjust || token.BatchReserved != 0 || queued != 0 || len(inFlight) != 0 {
+			FlushBatchUpdate()
+		}
+	}
+	if adjust {
+		mu := lockQuotaShard(token.Id)
+		defer mu.Unlock()
+		queued, inFlight := snapshotPendingAndInFlight(BatchUpdateTypeTokenQuota, token.Id)
+		if queued != 0 || len(inFlight) != 0 || getTokenInFlightRedisHold(token.Id) != 0 {
+			return ErrTokenQuotaChanged
+		}
+	}
+
+	updates := map[string]any{
+		"name": token.Name, "expired_time": token.ExpiredTime,
+		"unlimited_quota": token.UnlimitedQuota, "model_limits_enabled": token.ModelLimitsEnabled,
+		"model_limits": token.ModelLimits, "allow_ips": token.AllowIps, "group": token.Group,
+		"cross_group_retry": token.CrossGroupRetry,
+	}
+	if updateStatus && token.Status != common.TokenStatusExhausted {
+		updates["status"] = token.Status
+	} else if token.ExpiredTime == -1 || token.ExpiredTime >= common.GetTimestamp() {
+		if token.UnlimitedQuota || (adjust && *newRemain > 0) {
+			updates["status"] = gorm.Expr("CASE WHEN status = ? THEN ? ELSE status END", common.TokenStatusExhausted, common.TokenStatusEnabled)
+		} else if !adjust {
+			updates["status"] = gorm.Expr("CASE WHEN status = ? AND remain_quota - batch_reserved > 0 THEN ? ELSE status END",
+				common.TokenStatusExhausted, common.TokenStatusEnabled)
+		}
+	}
+	_, err := runWithDirectTokenMutationSeq(token.Id, func() error {
+		q := DB.Model(&Token{}).Where("id = ?", token.Id)
+		if adjust {
+			// A peer posting an existing hold changes the raw columns but
+			// leaves both spendable and used balances unchanged.
+			q = q.Where("remain_quota - batch_reserved = ? AND used_quota + batch_reserved = ?", token.RemainQuota, token.UsedQuota)
+			updates["remain_quota"] = gorm.Expr("batch_reserved + ?", *newRemain)
+		}
+		res := q.Updates(updates)
+		if res.Error != nil {
+			return res.Error
+		}
+		if adjust && res.RowsAffected == 0 {
+			return ErrTokenQuotaChanged
+		}
+		return nil
+	})
+	token.invalidateAfterWrite()
+	if err != nil {
+		return err
+	}
+	fresh, _, _, err := readConsistentTokenSnapshot(token.Id)
+	if err != nil {
+		return err
+	}
+	*token = fresh
+	return nil
+}
+
+var ErrTokenQuotaChanged = errors.New("token quota changed")
 
 func (token *Token) SelectUpdate() (err error) {
-	defer func() {
-		if shouldUpdateRedis(true, err) {
-			gopool.Go(func() {
-				err := cacheSetToken(*token)
-				if err != nil {
-					common.SysLog("failed to update token cache: " + err.Error())
-				}
-			})
-		}
-	}()
 	// This can update zero values
-	return DB.Model(token).Select("accessed_time", "status").Updates(token).Error
+	_, err = runWithDirectTokenMutationSeq(token.Id, func() error {
+		return DB.Model(token).Select("accessed_time", "status").Updates(token).Error
+	})
+	token.invalidateAfterWrite()
+	return err
 }
 
-func (token *Token) Delete() (err error) {
-	defer func() {
-		if shouldUpdateRedis(true, err) {
-			gopool.Go(func() {
-				err := cacheDeleteToken(token.Key)
-				if err != nil {
-					common.SysLog("failed to delete token cache: " + err.Error())
-				}
-			})
-		}
-	}()
-	err = DB.Delete(token).Error
+// Invalidate even on an ambiguous commit. A rollback just costs a cache miss.
+func (token *Token) invalidateAfterWrite() {
+	if !common.RedisEnabled {
+		clearInvalidTokenNegativeCache(token.Key)
+		return
+	}
+	rawKey := token.Key
+	if rawKey == "" && token.Id > 0 {
+		_ = DB.Unscoped().Model(&Token{}).Select(commonKeyCol).Where("id = ?", token.Id).Scan(&rawKey).Error
+	}
+	if rawKey == "" {
+		markTokenRedisDirty(token.Id)
+		return
+	}
+	if err := invalidateTokenCache(token.Id, rawKey); err != nil {
+		markTokenRedisDirty(token.Id)
+		common.SysLog("failed to invalidate token cache: " + err.Error())
+	} else {
+		clearTokenRedisDirty(token.Id)
+	}
+}
+
+func (token *Token) Delete() error {
+	err := DB.Delete(token).Error
+	token.invalidateAfterWrite()
 	return err
 }
 
@@ -424,7 +586,7 @@ func DisableModelLimits(tokenId int) error {
 	}
 	token.ModelLimitsEnabled = false
 	token.ModelLimits = ""
-	return token.Update()
+	return token.UpdateWithQuota(nil)
 }
 
 func DeleteTokenById(id int, userId int) (err error) {
@@ -444,60 +606,373 @@ func IncreaseTokenQuota(tokenId int, key string, quota int) (err error) {
 	if quota < 0 {
 		return errors.New("quota 不能为负数！")
 	}
-	if common.RedisEnabled {
-		gopool.Go(func() {
-			err := cacheIncrTokenQuota(key, int64(quota))
-			if err != nil {
-				common.SysLog("failed to increase token quota: " + err.Error())
+	if ok, opSeq, batchErr := tryAddBatchRecordWithSeq(BatchUpdateTypeTokenQuota, tokenId, quota); batchErr != nil {
+		return batchErr
+	} else if ok {
+		if common.RedisEnabled {
+			if cacheErr := cacheIncrTokenQuotaAtSeq(tokenId, key, int64(quota), opSeq); cacheErr != nil {
+				markTokenRedisDirty(tokenId)
+				common.SysLog("failed to increase token quota: " + cacheErr.Error())
 			}
-		})
-	}
-	if common.BatchUpdateEnabled {
-		addNewRecord(BatchUpdateTypeTokenQuota, tokenId, quota)
+		}
 		return nil
 	}
-	return increaseTokenQuota(tokenId, quota)
+	opSeq, err := runWithDirectTokenMutationSeq(tokenId, func() error {
+		return increaseTokenQuota(tokenId, quota)
+	})
+	if err != nil {
+		if common.RedisEnabled {
+			if delErr := invalidateTokenCache(tokenId, key); delErr != nil {
+				markTokenRedisDirty(tokenId)
+			}
+		}
+		return err
+	}
+	if common.RedisEnabled {
+		if cacheErr := cacheIncrTokenQuotaAtSeq(tokenId, key, int64(quota), opSeq); cacheErr != nil {
+			markTokenRedisDirty(tokenId)
+			common.SysLog("failed to increase token quota: " + cacheErr.Error())
+		}
+	}
+	return nil
 }
 
 func increaseTokenQuota(id int, quota int) (err error) {
-	err = DB.Model(&Token{}).Where("id = ?", id).Updates(
+	return increaseTokenQuotaWithDB(DB, id, quota)
+}
+
+func increaseTokenQuotaWithDB(db *gorm.DB, id int, quota int) (err error) {
+	res := db.Unscoped().Model(&Token{}).Where("id = ?", id).Updates(
 		map[string]interface{}{
 			"remain_quota":  gorm.Expr("remain_quota + ?", quota),
 			"used_quota":    gorm.Expr("used_quota - ?", quota),
 			"accessed_time": common.GetTimestamp(),
 		},
-	).Error
-	return err
+	)
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		// A batch receipt is committed only after the callback has verified
+		// a physical deletion. Direct callers still require a real row.
+		if _, batched := res.Get(batchSettingKeyID); batched {
+			return nil
+		}
+		return errBatchTargetNotFound
+	}
+	if quota > 0 {
+		// Re-enable tokens that were only auto-marked Exhausted once a refund restores positive quota
+		// (never touches manually Disabled, Expired, or soft-deleted tokens).
+		err := db.Session(&gorm.Session{NewDB: true}).Model(&Token{}).
+			Where("id = ? AND status = ? AND remain_quota - batch_reserved > 0 AND (expired_time = -1 OR expired_time >= ?)",
+				id, common.TokenStatusExhausted, common.GetTimestamp()).
+			UpdateColumn("status", common.TokenStatusEnabled).Error
+		if err != nil {
+			// The credit already posted. Validation retries only the status change.
+			common.SysError("failed to restore credited token status: " + err.Error())
+		}
+	}
+	return nil
 }
 
 func DecreaseTokenQuota(id int, key string, quota int) (err error) {
 	if quota < 0 {
 		return errors.New("quota 不能为负数！")
 	}
-	if common.RedisEnabled {
-		gopool.Go(func() {
-			err := cacheDecrTokenQuota(key, int64(quota))
-			if err != nil {
-				common.SysLog("failed to decrease token quota: " + err.Error())
-			}
-		})
+	if !common.RedisEnabled && common.BatchUpdateEnabled {
+		mu := lockQuotaShard(id)
+		defer mu.Unlock()
 	}
-	if common.BatchUpdateEnabled {
-		addNewRecord(BatchUpdateTypeTokenQuota, id, -quota)
+	if ok, opSeq, batchErr := tryAddBatchRecordWithSeq(BatchUpdateTypeTokenQuota, id, -quota); batchErr != nil {
+		return batchErr
+	} else if ok {
+		if common.RedisEnabled {
+			if cacheErr := cacheDecrTokenQuotaAtSeq(id, key, int64(quota), opSeq); cacheErr != nil {
+				markTokenRedisDirty(id)
+				common.SysLog("failed to decrease token quota: " + cacheErr.Error())
+			}
+		}
 		return nil
 	}
-	return decreaseTokenQuota(id, quota)
+	opSeq, err := runWithDirectTokenMutationSeq(id, func() error {
+		return decreaseTokenQuota(id, quota)
+	})
+	if err != nil {
+		if common.RedisEnabled {
+			if delErr := invalidateTokenCache(id, key); delErr != nil {
+				markTokenRedisDirty(id)
+			}
+		}
+		return err
+	}
+	if common.RedisEnabled {
+		if cacheErr := cacheDecrTokenQuotaAtSeq(id, key, int64(quota), opSeq); cacheErr != nil {
+			markTokenRedisDirty(id)
+			common.SysLog("failed to decrease token quota: " + cacheErr.Error())
+		}
+	}
+	return nil
+}
+
+// PreConsumeTokenRemainQuota atomically verifies token status & remaining quota (unless unlimited)
+// and deducts quota in Redis and/or DB. On insufficient quota it returns (currentRemaining, ErrInsufficientTokenQuota).
+func PreConsumeTokenRemainQuota(id int, key string, quota int, unlimited bool) (int, error) {
+	return ReserveTokenRemainQuotaWithOverdraft(id, key, quota, 0, unlimited)
+}
+
+// ReserveTokenRemainQuotaWithOverdraft atomically verifies token status and (remain_quota - quota) >= -maxOverdraft
+// (unless unlimited) and deducts quota.
+func ReserveTokenRemainQuotaWithOverdraft(id int, key string, quota int, maxOverdraft int, unlimited bool) (int, error) {
+	if quota < 0 {
+		return 0, errors.New("quota 不能为负数！")
+	}
+	if maxOverdraft < 0 {
+		maxOverdraft = 0
+	}
+	minAfter := -maxOverdraft
+	rawKey := normalizeRawTokenKey(key)
+	if quota == 0 {
+		if unlimited {
+			return 0, nil
+		}
+		token, err := GetTokenByKey(rawKey, false)
+		if err != nil {
+			return 0, err
+		}
+		if !token.UnlimitedQuota && token.RemainQuota <= minAfter {
+			return token.RemainQuota, ErrInsufficientTokenQuota
+		}
+		return token.RemainQuota, nil
+	}
+
+	minBefore := quota - maxOverdraft
+
+	conditionalDBTokenDeduct := func() (Token, bool, error) {
+		// A stale session or restored Redis hash may still say "unlimited".
+		// Only the current database row can waive the balance floor.
+		query := DB.Model(&Token{}).Where("id = ? AND status = ?", id, common.TokenStatusEnabled).
+			Where("(unlimited_quota = ? OR remain_quota - batch_reserved >= ?)", true, minBefore)
+		res := query.Updates(map[string]interface{}{
+			"remain_quota":  gorm.Expr("remain_quota - ?", quota),
+			"used_quota":    gorm.Expr("used_quota + ?", quota),
+			"accessed_time": common.GetTimestamp(),
+		})
+		if res.Error != nil {
+			return Token{}, false, res.Error
+		}
+		if res.RowsAffected == 0 {
+			dbToken, _, _, dbErr := readConsistentTokenSnapshot(id)
+			return dbToken, false, dbErr
+		}
+		return Token{}, true, nil
+	}
+
+	enforceFloor := !unlimited
+	if common.RedisEnabled && isTokenRedisDirty(id) {
+		if delErr := invalidateTokenCache(id, rawKey); delErr == nil {
+			clearTokenRedisDirty(id)
+		}
+	}
+	// Redis can restore an older, valid-looking hash without returning any
+	// errors. Confirm a batch reservation against SQL plus the local ledger.
+	held := false
+	var cachedRemaining int
+	releaseHold := func() {
+		if held {
+			held = false
+			releaseTokenInFlightRedisHold(id, quota)
+		}
+	}
+	invalidate := func() {
+		if !common.RedisEnabled {
+			return
+		}
+		if err := invalidateTokenCache(id, rawKey); err != nil {
+			markTokenRedisDirty(id)
+		} else {
+			clearTokenRedisDirty(id)
+		}
+	}
+	if common.RedisEnabled && !isTokenRedisDirty(id) {
+		cacheKey := fmt.Sprintf("token:%s", common.GenerateHMAC(rawKey))
+		if !isTokenRedisDirty(id) {
+			defer releaseHold()
+			var balance int64
+			var err error
+			status := common.RedisQuotaCacheMiss
+			if common.QuotaHashMayExist(cacheKey) && addTokenInFlightRedisHold(id, quota) {
+				held = true
+				status, balance, err = cacheAtomicDecrTokenQuotaWithMin(id, rawKey, int64(quota), enforceFloor, int64(minAfter))
+			}
+			if err == nil && status == common.RedisQuotaCacheMiss {
+				releaseHold()
+				refillMu := lockQuotaShard(id)
+				fill := common.BeginQuotaCacheFill(cacheKey)
+				readEpoch := currentTokenCacheEpoch(id)
+				dbToken, _, snapSeq, dbErr := readConsistentTokenSnapshot(id)
+				if dbErr != nil {
+					refillMu.Unlock()
+					return 0, dbErr
+				}
+				enforceFloor = !dbToken.UnlimitedQuota
+				clearInvalidTokenNegativeCache(rawKey)
+				dbToken.Clean()
+				fill.Publish(&dbToken, readEpoch, snapSeq, quotaSnapshotGuard(id, true, readEpoch, snapSeq), "RemainQuota", "UsedQuota")
+				refillMu.Unlock()
+				if fill != nil && addTokenInFlightRedisHold(id, quota) {
+					held = true
+					status, balance, err = cacheAtomicDecrTokenQuotaWithMin(id, rawKey, int64(quota), enforceFloor, int64(minAfter))
+				}
+			}
+			if err == nil {
+				switch status {
+				case common.RedisQuotaStatusMismatch:
+					return 0, ErrTokenInvalid
+				case common.RedisQuotaInsufficient:
+					return int(balance), ErrInsufficientTokenQuota
+				case common.RedisQuotaDeductOK:
+					cachedRemaining = int(balance)
+				}
+			} else {
+				markTokenRedisDirty(id)
+				common.SysLog("redis quota reserve fallback: " + err.Error())
+			}
+			if err != nil || status != common.RedisQuotaDeductOK {
+				releaseHold()
+			}
+		}
+	}
+
+	if held {
+		queued, _, batchErr := enqueueQuotaDeltaReleasingHold(BatchUpdateTypeTokenQuota, id, -quota, quota, &minAfter)
+		if batchErr != nil {
+			invalidate()
+			if errors.Is(batchErr, ErrInsufficientTokenQuota) {
+				token, remaining, _, err := readConsistentTokenSnapshot(id)
+				if err != nil {
+					return 0, err
+				}
+				if token.Status != common.TokenStatusEnabled {
+					return 0, ErrTokenInvalid
+				}
+				return remaining, batchErr
+			}
+			return 0, batchErr
+		}
+		if queued {
+			held = false
+			bumpTokenCacheEpoch(id)
+			return cachedRemaining, nil
+		}
+	}
+
+	if shouldUseBatchQueue() {
+		enqueued, nextRemain, batchErr := func() (bool, int, error) {
+			mu := lockQuotaShard(id)
+			defer mu.Unlock()
+
+			if !shouldUseBatchQueue() {
+				return false, 0, nil
+			}
+			dbToken, available, _, err := readConsistentTokenSnapshotInternal(id, !held)
+			if err != nil {
+				return false, 0, err
+			}
+			if dbToken.Status != common.TokenStatusEnabled {
+				return false, 0, ErrTokenInvalid
+			}
+			if !dbToken.UnlimitedQuota && ((maxOverdraft == 0 && available <= 0) || available < minBefore) {
+				return false, available, ErrInsufficientTokenQuota
+			}
+			queued, _, err := enqueueQuotaDeltaReleasingHold(BatchUpdateTypeTokenQuota, id, -quota, 0, &minAfter)
+			if errors.Is(err, ErrInsufficientTokenQuota) {
+				_, remaining, _, readErr := readConsistentTokenSnapshot(id)
+				if readErr != nil {
+					return false, 0, readErr
+				}
+				return false, remaining, err
+			}
+			if !queued || err != nil {
+				return false, 0, err
+			}
+			remaining := available - quota
+			invalidate()
+			releaseHold()
+			return true, remaining, nil
+		}()
+		if batchErr != nil {
+			if held {
+				invalidate()
+			}
+			return nextRemain, batchErr
+		}
+		if enqueued {
+			return nextRemain, nil
+		}
+	}
+
+	if hasUnflushedDebitOnShutdown(BatchUpdateTypeTokenQuota, id) {
+		if held {
+			invalidate()
+		}
+		return 0, errors.New("quota debit pending during shutdown")
+	}
+	dbToken, ok, dbErr := conditionalDBTokenDeduct()
+	if dbErr != nil {
+		if held {
+			invalidate()
+		}
+		return 0, dbErr
+	}
+	if !ok {
+		invalidate()
+		if dbToken.Status != common.TokenStatusEnabled {
+			return 0, ErrTokenInvalid
+		}
+		return dbToken.RemainQuota, ErrInsufficientTokenQuota
+	}
+	if held {
+		bumpTokenCacheEpoch(id)
+		return cachedRemaining, nil
+	}
+	invalidate()
+	return 0, nil
+}
+
+// DeductTokenQuotaCappedAtOverdraft settles an admitted request. The current
+// database row determines its limit, even if the session flag is stale.
+func DeductTokenQuotaCappedAtOverdraft(id int, key string, requestedDelta int, maxOverdraft int, _ bool) (int, error) {
+	if requestedDelta <= 0 {
+		return 0, nil
+	}
+	token := settlementToken{id: id, key: key}
+	var charged int
+	err := token.run(func(tx *gorm.DB) error {
+		var err error
+		charged, err = token.debit(tx, 0, requestedDelta, maxOverdraft, true, false)
+		return err
+	})
+	if err != nil {
+		return 0, err
+	}
+	return charged, nil
 }
 
 func decreaseTokenQuota(id int, quota int) (err error) {
-	err = DB.Model(&Token{}).Where("id = ?", id).Updates(
+	res := DB.Unscoped().Model(&Token{}).Where("id = ?", id).Updates(
 		map[string]interface{}{
 			"remain_quota":  gorm.Expr("remain_quota - ?", quota),
 			"used_quota":    gorm.Expr("used_quota + ?", quota),
 			"accessed_time": common.GetTimestamp(),
 		},
-	).Error
-	return err
+	)
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return errBatchTargetNotFound
+	}
+	return nil
 }
 
 // CountUserTokens returns total number of tokens for the given user, used for pagination
@@ -526,16 +1001,13 @@ func BatchDeleteTokens(ids []int, userId int) (int, error) {
 		return 0, err
 	}
 
-	if err := tx.Commit().Error; err != nil {
-		return 0, err
+	// A lost commit reply can still mean all rows were deleted.
+	commitErr := tx.Commit().Error
+	if err := invalidateTokensCache(tokens); err != nil {
+		common.SysLog("failed to invalidate batch-deleted token caches: " + err.Error())
 	}
-
-	if common.RedisEnabled {
-		gopool.Go(func() {
-			for _, t := range tokens {
-				_ = cacheDeleteToken(t.Key)
-			}
-		})
+	if commitErr != nil {
+		return 0, commitErr
 	}
 
 	return len(tokens), nil
@@ -570,16 +1042,25 @@ func InvalidateUserTokensCache(userId int) error {
 }
 
 func invalidateTokensCache(tokens []Token) error {
-	if !common.RedisEnabled {
-		return nil
-	}
 	var firstErr error
 	for _, t := range tokens {
-		if t.Key == "" {
+		if !common.RedisEnabled {
+			clearInvalidTokenNegativeCache(t.Key)
 			continue
 		}
-		if err := cacheDeleteToken(t.Key); err != nil && firstErr == nil {
-			firstErr = err
+		if t.Key == "" {
+			if t.Id > 0 {
+				markTokenRedisDirty(t.Id)
+			}
+			continue
+		}
+		if err := invalidateTokenCache(t.Id, t.Key); err != nil {
+			markTokenRedisDirtyWithKey(t.Id, t.Key)
+			if firstErr == nil {
+				firstErr = err
+			}
+		} else {
+			clearTokenRedisDirty(t.Id)
 		}
 	}
 	return firstErr

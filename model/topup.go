@@ -3,6 +3,8 @@ package model
 import (
 	"errors"
 	"fmt"
+	"math"
+	"strings"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/logger"
@@ -50,6 +52,52 @@ var (
 	ErrInvalidTopUpQuota       = errors.New("invalid top-up quota")
 	ErrTopUpQuotaLimitExceeded = errors.New("top-up quota limit exceeded")
 )
+
+// Manual completion and provider callbacks must post the same integer amount.
+// Creem stores quota units directly. Stripe uses Money, other orders use Amount.
+func (topUp *TopUp) creditQuota() (int, error) {
+	amount := decimal.NewFromInt(topUp.Amount)
+	if topUp.PaymentProvider != PaymentProviderCreem {
+		if common.QuotaPerUnit <= 0 || math.IsNaN(common.QuotaPerUnit) || math.IsInf(common.QuotaPerUnit, 0) {
+			return 0, ErrInvalidTopUpQuota
+		}
+		if topUp.PaymentProvider == PaymentProviderStripe {
+			if math.IsNaN(topUp.Money) || math.IsInf(topUp.Money, 0) {
+				return 0, ErrInvalidTopUpQuota
+			}
+			amount = decimal.NewFromFloat(topUp.Money)
+		}
+		amount = amount.Mul(decimal.NewFromFloat(common.QuotaPerUnit))
+	}
+	quota, err := common.QuotaFromDecimalStrict(amount.Truncate(0))
+	if err != nil || quota <= 0 {
+		return 0, ErrInvalidTopUpQuota
+	}
+	return quota, nil
+}
+
+// A payment or redemption must not be marked complete without crediting one wallet.
+func creditWalletTx(tx *gorm.DB, userID, quota int, fields map[string]any) error {
+	if userID <= 0 || quota <= 0 || quota >= common.MaxQuota {
+		return ErrInvalidTopUpQuota
+	}
+	if fields == nil {
+		fields = make(map[string]any)
+	}
+	fields["quota"] = gorm.Expr("quota + ?", quota)
+	result := tx.Model(&User{}).Where("id = ? AND quota <= ?", userID, common.MaxQuota-1-quota).Updates(fields)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		var user User
+		if err := tx.Select("id").First(&user, userID).Error; err != nil {
+			return err
+		}
+		return ErrTopUpQuotaLimitExceeded
+	}
+	return nil
+}
 
 func (topUp *TopUp) Insert() error {
 	var err error
@@ -114,7 +162,24 @@ func UpdatePendingTopUpStatus(tradeNo string, expectedPaymentProvider string, ta
 // 在同一个事务内完成，因此同一订单的并发/重复回调（包括多实例部署下）最多充值一次。
 // alreadyDone=true 表示订单此前已完成，本次为幂等重复回调。
 // 进程内的 LockOrder 只是优化，正确性由本函数的数据库行锁保证。
-func RechargeEpay(tradeNo string, actualPaymentMethod string, callerIp string) (alreadyDone bool, err error) {
+func RechargeEpay(tradeNo string, actualPaymentMethod string, callerIp string) (bool, error) {
+	return rechargeOnline(tradeNo, PaymentProviderEpay, actualPaymentMethod, callerIp, decimal.Zero)
+}
+
+func RechargeAlipayF2F(tradeNo, totalAmount, callerIp string) error {
+	totalAmount = strings.TrimSpace(totalAmount)
+	if len(totalAmount) > 32 || strings.ContainsAny(totalAmount, "eE") {
+		return errors.New("invalid Alipay amount")
+	}
+	paid, err := decimal.NewFromString(totalAmount)
+	if err != nil || !paid.IsPositive() {
+		return errors.New("invalid Alipay amount")
+	}
+	_, err = rechargeOnline(tradeNo, PaymentProviderAlipayF2F, "", callerIp, paid)
+	return err
+}
+
+func rechargeOnline(tradeNo, provider, actualPaymentMethod, callerIp string, paid decimal.Decimal) (alreadyDone bool, err error) {
 	if tradeNo == "" {
 		return false, errors.New("未提供支付单号")
 	}
@@ -130,8 +195,11 @@ func RechargeEpay(tradeNo string, actualPaymentMethod string, callerIp string) (
 		if err := lockForUpdate(tx).Where(refCol+" = ?", tradeNo).First(topUp).Error; err != nil {
 			return ErrTopUpNotFound
 		}
-		if topUp.PaymentProvider != PaymentProviderEpay {
+		if topUp.PaymentProvider != provider {
 			return ErrPaymentMethodMismatch
+		}
+		if provider == PaymentProviderAlipayF2F && (math.IsNaN(topUp.Money) || math.IsInf(topUp.Money, 0) || !paid.Equal(decimal.NewFromFloat(topUp.Money).Round(2))) {
+			return errors.New("Alipay amount mismatch")
 		}
 		if topUp.Status == common.TopUpStatusSuccess {
 			alreadyDone = true
@@ -144,45 +212,31 @@ func RechargeEpay(tradeNo string, actualPaymentMethod string, callerIp string) (
 			topUp.PaymentMethod = actualPaymentMethod
 		}
 		var quotaErr error
-		quotaToAdd, quotaErr = common.QuotaFromDecimalStrict(
-			decimal.NewFromInt(topUp.Amount).Mul(decimal.NewFromFloat(common.QuotaPerUnit)).Truncate(0),
-		)
-		if quotaErr != nil || quotaToAdd <= 0 {
-			return ErrInvalidTopUpQuota
+		quotaToAdd, quotaErr = topUp.creditQuota()
+		if quotaErr != nil {
+			return quotaErr
 		}
 		topUp.CompleteTime = common.GetTimestamp()
 		topUp.Status = common.TopUpStatusSuccess
 		if err := tx.Save(topUp).Error; err != nil {
 			return err
 		}
-		result := tx.Model(&User{}).Where("id = ? AND quota <= ?", topUp.UserId, common.MaxQuota-1-quotaToAdd).Update("quota", gorm.Expr("quota + ?", quotaToAdd))
-		if result.Error != nil {
-			return result.Error
-		}
-		if result.RowsAffected != 1 {
-			var user User
-			if err := tx.Select("id").First(&user, topUp.UserId).Error; err != nil {
-				return err
-			}
-			return ErrTopUpQuotaLimitExceeded
-		}
-		return nil
+		return creditWalletTx(tx, topUp.UserId, quotaToAdd, nil)
 	})
+	if quotaToAdd > 0 {
+		invalidateWalletAfterCredit(topUp.UserId)
+	}
 	if err != nil {
 		if !errors.Is(err, ErrTopUpNotFound) && !errors.Is(err, ErrPaymentMethodMismatch) && !errors.Is(err, ErrTopUpStatusInvalid) {
-			common.SysError("epay topup failed: " + err.Error())
+			common.SysError(provider + " topup failed: " + err.Error())
 		}
 		return false, err
 	}
 	if alreadyDone {
 		return true, nil
 	}
-	if cacheErr := cacheIncrUserQuota(topUp.UserId, int64(quotaToAdd)); cacheErr != nil {
-		common.SysError(fmt.Sprintf("failed to sync epay topup quota cache for user %d: %v", topUp.UserId, cacheErr))
-	}
-
-	common.SysLog(fmt.Sprintf("易支付充值成功 trade_no=%s user_id=%d quota_to_add=%d money=%.2f", topUp.TradeNo, topUp.UserId, quotaToAdd, topUp.Money))
-	RecordTopupLog(topUp.UserId, fmt.Sprintf("使用在线充值成功，充值金额: %v，支付金额：%f", logger.LogQuota(quotaToAdd), topUp.Money), callerIp, topUp.PaymentMethod, PaymentProviderEpay)
+	common.SysLog(fmt.Sprintf("%s 充值成功 trade_no=%s user_id=%d quota_to_add=%d money=%.2f", provider, topUp.TradeNo, topUp.UserId, quotaToAdd, topUp.Money))
+	RecordTopupLog(topUp.UserId, fmt.Sprintf("使用在线充值成功，充值金额: %v，支付金额：%f", logger.LogQuota(quotaToAdd), topUp.Money), callerIp, topUp.PaymentMethod, provider)
 	return false, nil
 }
 
@@ -191,7 +245,7 @@ func Recharge(referenceId string, customerId string, callerIp string) (err error
 		return errors.New("未提供支付单号")
 	}
 
-	var quota float64
+	var quota int
 	topUp := &TopUp{}
 
 	refCol := "`trade_no`"
@@ -220,21 +274,21 @@ func Recharge(referenceId string, customerId string, callerIp string) (err error
 			return err
 		}
 
-		quota = topUp.Money * common.QuotaPerUnit
-		err = tx.Model(&User{}).Where("id = ?", topUp.UserId).Updates(map[string]interface{}{"stripe_customer": customerId, "quota": gorm.Expr("quota + ?", quota)}).Error
+		quota, err = topUp.creditQuota()
 		if err != nil {
 			return err
 		}
-
-		return nil
+		return creditWalletTx(tx, topUp.UserId, quota, map[string]any{"stripe_customer": customerId})
 	})
-
+	if quota > 0 {
+		invalidateWalletAfterCredit(topUp.UserId)
+	}
 	if err != nil {
 		common.SysError("topup failed: " + err.Error())
 		return errors.New("充值失败，请稍后重试")
 	}
 
-	RecordTopupLog(topUp.UserId, fmt.Sprintf("使用在线充值成功，充值金额: %v，支付金额：%d", logger.FormatQuota(int(quota)), topUp.Amount), callerIp, topUp.PaymentMethod, PaymentMethodStripe)
+	RecordTopupLog(topUp.UserId, fmt.Sprintf("使用在线充值成功，充值金额: %v，支付金额：%d", logger.FormatQuota(quota), topUp.Amount), callerIp, topUp.PaymentMethod, PaymentMethodStripe)
 
 	return nil
 }
@@ -428,19 +482,10 @@ func ManualCompleteTopUp(tradeNo string, callerIp string) error {
 			return errors.New("订单状态不是待支付，无法补单")
 		}
 
-		// 计算应充值额度：
-		// - Stripe 订单：Money 代表经分组倍率换算后的美元数量，直接 * QuotaPerUnit
-		// - 其他订单（如易支付）：Amount 为美元数量，* QuotaPerUnit
-		if topUp.PaymentProvider == PaymentProviderStripe {
-			dQuotaPerUnit := decimal.NewFromFloat(common.QuotaPerUnit)
-			quotaToAdd = int(decimal.NewFromFloat(topUp.Money).Mul(dQuotaPerUnit).IntPart())
-		} else {
-			dAmount := decimal.NewFromInt(topUp.Amount)
-			dQuotaPerUnit := decimal.NewFromFloat(common.QuotaPerUnit)
-			quotaToAdd = int(dAmount.Mul(dQuotaPerUnit).IntPart())
-		}
-		if quotaToAdd <= 0 {
-			return errors.New("无效的充值额度")
+		var quotaErr error
+		quotaToAdd, quotaErr = topUp.creditQuota()
+		if quotaErr != nil {
+			return quotaErr
 		}
 
 		// 标记完成
@@ -451,7 +496,7 @@ func ManualCompleteTopUp(tradeNo string, callerIp string) error {
 		}
 
 		// 增加用户额度（立即写库，保持一致性）
-		if err := tx.Model(&User{}).Where("id = ?", topUp.UserId).Update("quota", gorm.Expr("quota + ?", quotaToAdd)).Error; err != nil {
+		if err := creditWalletTx(tx, topUp.UserId, quotaToAdd, nil); err != nil {
 			return err
 		}
 
@@ -460,8 +505,8 @@ func ManualCompleteTopUp(tradeNo string, callerIp string) error {
 		paymentMethod = topUp.PaymentMethod
 		return nil
 	})
-
-	if err != nil {
+	invalidateWalletAfterCredit(userId)
+	if err != nil || userId == 0 {
 		return err
 	}
 
@@ -474,7 +519,7 @@ func RechargeCreem(referenceId string, customerEmail string, customerName string
 		return errors.New("未提供支付单号")
 	}
 
-	var quota int64
+	var quota int
 	topUp := &TopUp{}
 
 	refCol := "`trade_no`"
@@ -503,13 +548,11 @@ func RechargeCreem(referenceId string, customerEmail string, customerName string
 			return err
 		}
 
-		// Creem 直接使用 Amount 作为充值额度（整数）
-		quota = topUp.Amount
-
-		// 构建更新字段，优先使用邮箱，如果邮箱为空则使用用户名
-		updateFields := map[string]interface{}{
-			"quota": gorm.Expr("quota + ?", quota),
+		quota, err = topUp.creditQuota()
+		if err != nil {
+			return err
 		}
+		updateFields := make(map[string]any)
 
 		// 如果有客户邮箱，尝试更新用户邮箱（仅当用户邮箱为空时）
 		if customerEmail != "" {
@@ -526,14 +569,11 @@ func RechargeCreem(referenceId string, customerEmail string, customerName string
 			}
 		}
 
-		err = tx.Model(&User{}).Where("id = ?", topUp.UserId).Updates(updateFields).Error
-		if err != nil {
-			return err
-		}
-
-		return nil
+		return creditWalletTx(tx, topUp.UserId, quota, updateFields)
 	})
-
+	if quota > 0 {
+		invalidateWalletAfterCredit(topUp.UserId)
+	}
 	if err != nil {
 		common.SysError("creem topup failed: " + err.Error())
 		return errors.New("充值失败，请稍后重试")
@@ -575,11 +615,9 @@ func RechargeWaffo(tradeNo string, callerIp string) (err error) {
 			return errors.New("充值订单状态错误")
 		}
 
-		dAmount := decimal.NewFromInt(topUp.Amount)
-		dQuotaPerUnit := decimal.NewFromFloat(common.QuotaPerUnit)
-		quotaToAdd = int(dAmount.Mul(dQuotaPerUnit).IntPart())
-		if quotaToAdd <= 0 {
-			return errors.New("无效的充值额度")
+		quotaToAdd, err = topUp.creditQuota()
+		if err != nil {
+			return err
 		}
 
 		topUp.CompleteTime = common.GetTimestamp()
@@ -588,13 +626,11 @@ func RechargeWaffo(tradeNo string, callerIp string) (err error) {
 			return err
 		}
 
-		if err := tx.Model(&User{}).Where("id = ?", topUp.UserId).Update("quota", gorm.Expr("quota + ?", quotaToAdd)).Error; err != nil {
-			return err
-		}
-
-		return nil
+		return creditWalletTx(tx, topUp.UserId, quotaToAdd, nil)
 	})
-
+	if quotaToAdd > 0 {
+		invalidateWalletAfterCredit(topUp.UserId)
+	}
 	if err != nil {
 		common.SysError("waffo topup failed: " + err.Error())
 		return errors.New("充值失败，请稍后重试")
@@ -638,9 +674,9 @@ func RechargeWaffoPancake(tradeNo string) (err error) {
 			return errors.New("充值订单状态错误")
 		}
 
-		quotaToAdd = int(decimal.NewFromInt(topUp.Amount).Mul(decimal.NewFromFloat(common.QuotaPerUnit)).IntPart())
-		if quotaToAdd <= 0 {
-			return errors.New("无效的充值额度")
+		quotaToAdd, err = topUp.creditQuota()
+		if err != nil {
+			return err
 		}
 
 		topUp.CompleteTime = common.GetTimestamp()
@@ -649,13 +685,11 @@ func RechargeWaffoPancake(tradeNo string) (err error) {
 			return err
 		}
 
-		if err := tx.Model(&User{}).Where("id = ?", topUp.UserId).Update("quota", gorm.Expr("quota + ?", quotaToAdd)).Error; err != nil {
-			return err
-		}
-
-		return nil
+		return creditWalletTx(tx, topUp.UserId, quotaToAdd, nil)
 	})
-
+	if quotaToAdd > 0 {
+		invalidateWalletAfterCredit(topUp.UserId)
+	}
 	if err != nil {
 		common.SysError("waffo pancake topup failed: " + err.Error())
 		return errors.New("充值失败，请稍后重试")

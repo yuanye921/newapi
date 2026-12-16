@@ -9,6 +9,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/setting/billing_setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
@@ -39,6 +40,27 @@ const claudeCacheCreation1hMultiplier = 6 / 3.75
 // used for tiered expression pre-consume when the client omits max_tokens, so
 // the pre-consumed quota still reflects a plausible output cost in paid groups.
 const defaultTieredPreConsumeMaxTokens = 8192
+
+func isTextGenerationRelay(info *relaycommon.RelayInfo, meta *types.TokenCountMeta) bool {
+	if info == nil {
+		return false
+	}
+	if info.IsGeminiBatchEmbedding || (meta != nil && meta.ImagePriceRatio != 0) {
+		return false
+	}
+	switch info.RelayFormat {
+	case types.RelayFormatClaude:
+		return true
+	case types.RelayFormatOpenAIResponses:
+		return info.RelayMode == relayconstant.RelayModeResponses || info.RelayMode == relayconstant.RelayModeUnknown
+	case types.RelayFormatGemini:
+		return info.RelayMode != relayconstant.RelayModeEmbeddings
+	case types.RelayFormatOpenAI:
+		return info.RelayMode == relayconstant.RelayModeChatCompletions || info.RelayMode == relayconstant.RelayModeCompletions
+	default:
+		return false
+	}
+}
 
 // HandleGroupRatio checks for "auto_group" in the context and updates the group ratio and relayInfo.UsingGroup if present
 func HandleGroupRatio(ctx *gin.Context, relayInfo *relaycommon.RelayInfo) types.GroupRatioInfo {
@@ -91,10 +113,7 @@ func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens 
 	var audioCompletionRatio float64
 	var freeModel bool
 	if !usePrice {
-		preConsumedTokens := common.Max(promptTokens, common.PreConsumedQuota)
-		if meta.MaxTokens != 0 {
-			preConsumedTokens += meta.MaxTokens
-		}
+		preConsumedPromptTokens := common.Max(promptTokens, common.PreConsumedQuota)
 		var success bool
 		var matchName string
 		modelRatio, success, matchName = ratio_setting.GetModelRatio(info.OriginModelName)
@@ -116,8 +135,29 @@ func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens 
 		imageRatio, _ = ratio_setting.GetImageRatio(info.OriginModelName)
 		audioRatio = ratio_setting.GetAudioRatio(info.OriginModelName)
 		audioCompletionRatio = ratio_setting.GetAudioCompletionRatio(info.OriginModelName)
+
+		completionTokens := 0
+		if meta != nil {
+			completionTokens = meta.MaxTokens
+		}
+		if completionTokens == 0 && isTextGenerationRelay(info, meta) && groupRatioInfo.GroupRatio != 0 {
+			defaultCompletion := operation_setting.GetQuotaSetting().DefaultPreConsumeCompletionTokens
+			if defaultCompletion > 0 {
+				completionTokens = defaultCompletion
+			}
+		}
+
+		effectiveCompletionRatio := completionRatio
+		if effectiveCompletionRatio <= 0 {
+			effectiveCompletionRatio = 1.0
+		}
+		weightedPreConsumedTokens := float64(preConsumedPromptTokens)
+		if completionTokens > 0 {
+			weightedPreConsumedTokens += float64(completionTokens) * effectiveCompletionRatio
+		}
+
 		ratio := modelRatio * groupRatioInfo.GroupRatio
-		quota, err := common.QuotaFromFloatStrict(float64(preConsumedTokens) * ratio)
+		quota, err := common.QuotaFromFloatStrict(weightedPreConsumedTokens * ratio)
 		if err != nil {
 			return types.PriceData{}, err
 		}

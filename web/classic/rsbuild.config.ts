@@ -75,6 +75,19 @@ export default defineConfig(({ envMode }) => {
         module: {
           rules: [
             {
+              // The hoisted date-fns-tz 1.x package needs Semi UI's date-fns 2.x internals.
+              test: /[\\/]date-fns-tz[\\/]/,
+              resolve: {
+                alias: {
+                  'date-fns': path.dirname(
+                    require.resolve('date-fns/package.json', {
+                      paths: [semiUiDir],
+                    }),
+                  ),
+                },
+              },
+            },
+            {
               test: /src[\\/].*\.js$/,
               type: 'javascript/auto',
               use: [

@@ -87,6 +87,8 @@ const (
 	// quota error
 	ErrorCodeInsufficientUserQuota      ErrorCode = "insufficient_user_quota"
 	ErrorCodePreConsumeTokenQuotaFailed ErrorCode = "pre_consume_token_quota_failed"
+	ErrorCodeLowQuotaConcurrencyLimit   ErrorCode = "low_quota_concurrency_limit"
+	ErrorCodeUpstreamServiceUnavailable ErrorCode = "upstream_service_unavailable"
 )
 
 type NewAPIError struct {

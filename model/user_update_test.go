@@ -2,6 +2,7 @@ package model
 
 import (
 	"errors"
+	"path/filepath"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
@@ -14,14 +15,32 @@ import (
 
 func setupUserUpdateTestState(t *testing.T) {
 	t.Helper()
+	t.Setenv("BATCH_UPDATE_JOURNAL_PATH", filepath.Join(t.TempDir(), "batch_update_journal.json"))
+	ResetBatchUpdaterForTest()
 	truncateTables(t)
 	require.NoError(t, DB.Exec("DELETE FROM users").Error)
+	if DB.Migrator().HasTable(&BatchQuotaHold{}) {
+		require.NoError(t, DB.Exec("DELETE FROM batch_quota_holds").Error)
+	}
+	if DB.Migrator().HasTable(&BatchUpdateRecord{}) {
+		_ = DB.Exec("DELETE FROM batch_update_records").Error
+	}
+	if DB.Migrator().HasTable(&BatchDirtyCacheRecord{}) {
+		_ = DB.Exec("DELETE FROM batch_dirty_cache_records").Error
+	}
 
 	oldRedisEnabled := common.RedisEnabled
 	oldBatchUpdateEnabled := common.BatchUpdateEnabled
 	common.RedisEnabled = false
 	common.BatchUpdateEnabled = false
 	t.Cleanup(func() {
+		if DB != nil && DB.Migrator().HasTable(&BatchUpdateRecord{}) {
+			_ = DB.Exec("DELETE FROM batch_update_records").Error
+		}
+		if DB != nil && DB.Migrator().HasTable(&BatchDirtyCacheRecord{}) {
+			_ = DB.Exec("DELETE FROM batch_dirty_cache_records").Error
+		}
+		ResetBatchUpdaterForTest()
 		common.RedisEnabled = oldRedisEnabled
 		common.BatchUpdateEnabled = oldBatchUpdateEnabled
 	})

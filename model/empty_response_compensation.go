@@ -104,7 +104,7 @@ func compensationQuota(originalQuota int, ratio int) int {
 		return 0
 	}
 	value := decimal.NewFromInt(int64(originalQuota)).Mul(decimal.NewFromInt(int64(ratio))).Div(decimal.NewFromInt(100)).Round(0)
-	return int(value.IntPart())
+	return common.QuotaFromDecimal(value)
 }
 
 func localDayRange(now time.Time) (int64, int64) {
@@ -220,10 +220,27 @@ func GetUserEmptyResponseCompensations(userId int, offset int, limit int) ([]*Em
 }
 
 func getQualificationAmount(tx *gorm.DB, userId int) (float64, error) {
-	var topupAmount int64
+	if common.QuotaPerUnit <= 0 {
+		return 0, ErrInvalidTopUpQuota
+	}
+	// Subscription payments also have a display row in top_ups. Only the
+	// external order contributes, never its mirror or a balance transfer.
+	var topups struct {
+		Amount     float64
+		CreemQuota int64
+	}
 	if err := tx.Model(&TopUp{}).
-		Where("user_id = ? AND status = ? AND (payment_provider IS NULL OR payment_provider <> ?)", userId, common.TopUpStatusSuccess, PaymentProviderBalance).
-		Select("COALESCE(SUM(amount), 0)").Scan(&topupAmount).Error; err != nil {
+		Where("user_id = ? AND status = ? AND COALESCE(payment_provider, '') <> ? AND COALESCE(payment_method, '') <> ?", userId, common.TopUpStatusSuccess, PaymentProviderBalance, PaymentMethodBalance).
+		Where("NOT EXISTS (?)", tx.Model(&SubscriptionOrder{}).Select("1").Where("subscription_orders.trade_no = top_ups.trade_no AND subscription_orders.user_id = top_ups.user_id")).
+		Select(`COALESCE(SUM(CASE WHEN payment_provider = ? THEN 0 WHEN payment_provider = ? THEN money ELSE amount END), 0) AS amount,
+			COALESCE(SUM(CASE WHEN payment_provider = ? THEN amount ELSE 0 END), 0) AS creem_quota`,
+			PaymentProviderCreem, PaymentProviderStripe, PaymentProviderCreem).Scan(&topups).Error; err != nil {
+		return 0, err
+	}
+	var subscriptions float64
+	if err := tx.Model(&SubscriptionOrder{}).
+		Where("user_id = ? AND status = ? AND money > 0 AND COALESCE(payment_provider, '') <> ? AND COALESCE(payment_method, '') <> ?", userId, common.TopUpStatusSuccess, PaymentProviderBalance, PaymentMethodBalance).
+		Select("COALESCE(SUM(money), 0)").Scan(&subscriptions).Error; err != nil {
 		return 0, err
 	}
 	var redemptionQuota int64
@@ -232,7 +249,7 @@ func getQualificationAmount(tx *gorm.DB, userId int) (float64, error) {
 		Select("COALESCE(SUM(quota), 0)").Scan(&redemptionQuota).Error; err != nil {
 		return 0, err
 	}
-	return float64(topupAmount) + float64(redemptionQuota)/common.QuotaPerUnit, nil
+	return topups.Amount + subscriptions + (float64(topups.CreemQuota)+float64(redemptionQuota))/common.QuotaPerUnit, nil
 }
 
 func GetEmptyResponseCompensationSummary(userId int, setting emptysetting.Setting) (*EmptyResponseCompensationSummary, error) {
@@ -369,25 +386,27 @@ func ClaimEmptyResponseCompensations(userId int, ids []int, setting emptysetting
 				result.Skipped[record.Id] = "already_processed"
 				continue
 			}
+			if record.CompensationQuota <= 0 || record.CompensationQuota >= common.MaxQuota-result.CreditedQuota {
+				return ErrTopUpQuotaLimitExceeded
+			}
 			result.ClaimedIds = append(result.ClaimedIds, record.Id)
 			result.CreditedQuota += record.CompensationQuota
 			remaining--
 		}
 
 		if result.CreditedQuota > 0 {
-			if err := tx.Model(&User{}).Where("id = ?", userId).
-				UpdateColumn("quota", gorm.Expr("quota + ?", result.CreditedQuota)).Error; err != nil {
-				return err
-			}
+			return creditWalletTx(tx, userId, result.CreditedQuota, nil)
 		}
 		return nil
 	})
+	if result.CreditedQuota > 0 {
+		invalidateWalletAfterCredit(userId)
+	}
 	if err != nil {
 		return nil, err
 	}
 	result.ClaimedCount = len(result.ClaimedIds)
 	if result.CreditedQuota > 0 {
-		_ = InvalidateUserCache(userId)
 		RecordTaskBillingLog(RecordTaskBillingLogParams{
 			UserId:  userId,
 			LogType: LogTypeRefund,

@@ -37,6 +37,13 @@ const OperationSetting = () => {
     QuotaForInviter: 0,
     QuotaForInvitee: 0,
     'quota_setting.enable_free_model_pre_consume': true,
+    'quota_setting.trust_quota': 0,
+    'quota_setting.default_pre_consume_completion_tokens': 1024,
+    'quota_setting.enable_stream_quota_cutoff': true,
+    'quota_setting.max_overdraft_quota': 25000,
+    'quota_setting.low_quota_concurrency_threshold': 250000,
+    'quota_setting.low_quota_max_concurrency': 2,
+    'quota_setting.enable_upstream_error_rewrite': true,
 
     /* 通用设置 */
     TopUpLink: '',

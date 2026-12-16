@@ -76,6 +76,20 @@ func main() {
 		}
 	}()
 
+	// Recover before launching any jobs that can spend quota. A restart may
+	// switch off batching while the previous process still has durable entries.
+	common.BatchUpdateEnabled = os.Getenv("BATCH_UPDATE_ENABLED") == "true"
+	if common.BatchUpdateEnabled {
+		common.SysLog("batch update enabled with interval " + strconv.Itoa(common.BatchUpdateInterval) + "s")
+	}
+	// Direct settlement also needs the retry worker when SQL recovers.
+	if err := model.InitBatchUpdater(); err != nil {
+		common.SysError("failed to recover quota journal: " + err.Error())
+		if !common.BatchUpdateEnabled && model.HasBlockingBatchRecovery() {
+			common.FatalLog("cannot start with uncommitted quota entries while batching is disabled")
+		}
+	}
+
 	if common.RedisEnabled {
 		// for compatibility with old versions
 		common.MemoryCacheEnabled = true
@@ -151,12 +165,6 @@ func main() {
 	// switch are enforced inside the runner and each handler's Enabled().
 	controller.RegisterScheduledSystemTasks()
 	service.StartSystemTaskRunner()
-
-	if os.Getenv("BATCH_UPDATE_ENABLED") == "true" {
-		common.BatchUpdateEnabled = true
-		common.SysLog("batch update enabled with interval " + strconv.Itoa(common.BatchUpdateInterval) + "s")
-		model.InitBatchUpdater()
-	}
 
 	if os.Getenv("ENABLE_PPROF") == "true" {
 		gopool.Go(func() {
@@ -240,6 +248,9 @@ func main() {
 	defer cancel()
 	if err := srv.Shutdown(ctx); err != nil {
 		common.SysError(fmt.Sprintf("server forced to shutdown: %v", err))
+	}
+	if flushErr := model.ShutdownBatchUpdaterWithErr(); flushErr != nil {
+		common.SysError("quota shutdown incomplete: " + flushErr.Error())
 	}
 	// 内存中的看板数据保存入库，避免重启丢失未落库数据 (issue #5679)
 	if common.DataExportEnabled {

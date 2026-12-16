@@ -138,8 +138,14 @@ func PrepareTieredBillingForSelectedGroup(c *gin.Context, relayInfo *relaycommon
 	if relayInfo.Billing == nil {
 		return PreConsumeBilling(c, snap.EstimatedQuotaAfterGroup, relayInfo)
 	}
-	if err := relayInfo.Billing.Reserve(snap.EstimatedQuotaAfterGroup); err != nil {
-		return types.NewError(err, types.ErrorCodeUpdateDataError, types.ErrOptionWithSkipRetry())
+	var reserveErr error
+	if reserver, ok := relayInfo.Billing.(interface{ ReserveBeforeSubmit(int) error }); ok {
+		reserveErr = reserver.ReserveBeforeSubmit(snap.EstimatedQuotaAfterGroup)
+	} else {
+		reserveErr = relayInfo.Billing.Reserve(snap.EstimatedQuotaAfterGroup)
+	}
+	if reserveErr != nil {
+		return types.NewError(reserveErr, types.ErrorCodeUpdateDataError, types.ErrOptionWithSkipRetry())
 	}
 	relayInfo.FinalPreConsumedQuota = relayInfo.Billing.GetPreConsumedQuota()
 	return nil

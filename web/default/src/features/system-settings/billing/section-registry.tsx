@@ -71,6 +71,21 @@ const BILLING_SECTIONS = [
           quota_setting: {
             enable_free_model_pre_consume:
               settings['quota_setting.enable_free_model_pre_consume'],
+            trust_quota: settings['quota_setting.trust_quota'] ?? 0,
+            default_pre_consume_completion_tokens:
+              settings['quota_setting.default_pre_consume_completion_tokens'] ??
+              1024,
+            enable_stream_quota_cutoff:
+              settings['quota_setting.enable_stream_quota_cutoff'] ?? true,
+            max_overdraft_quota:
+              settings['quota_setting.max_overdraft_quota'] ?? 25000,
+            low_quota_concurrency_threshold:
+              settings['quota_setting.low_quota_concurrency_threshold'] ??
+              250000,
+            low_quota_max_concurrency:
+              settings['quota_setting.low_quota_max_concurrency'] ?? 2,
+            enable_upstream_error_rewrite:
+              settings['quota_setting.enable_upstream_error_rewrite'] ?? true,
           },
         }}
         complianceConfirmed={

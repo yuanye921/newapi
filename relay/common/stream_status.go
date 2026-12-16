@@ -9,6 +9,13 @@ import (
 
 type StreamEndReason string
 
+type OverdraftCapAudit struct {
+	ActualQuota      int `json:"actual_quota"`
+	ChargedQuota     int `json:"charged_quota"`
+	UncollectedQuota int `json:"uncollected_quota"`
+	MaxOverdraft     int `json:"max_overdraft"`
+}
+
 const (
 	StreamEndReasonNone        StreamEndReason = ""
 	StreamEndReasonDone        StreamEndReason = "done"
@@ -16,9 +23,10 @@ const (
 	StreamEndReasonClientGone  StreamEndReason = "client_gone"
 	StreamEndReasonScannerErr  StreamEndReason = "scanner_error"
 	StreamEndReasonHandlerStop StreamEndReason = "handler_stop"
-	StreamEndReasonEOF         StreamEndReason = "eof"
-	StreamEndReasonPanic       StreamEndReason = "panic"
-	StreamEndReasonPingFail    StreamEndReason = "ping_fail"
+	StreamEndReasonEOF           StreamEndReason = "eof"
+	StreamEndReasonPanic         StreamEndReason = "panic"
+	StreamEndReasonPingFail      StreamEndReason = "ping_fail"
+	StreamEndReasonQuotaExceeded StreamEndReason = "quota_exceeded"
 )
 
 const maxStreamErrorEntries = 20
@@ -47,9 +55,22 @@ func (s *StreamStatus) SetEndReason(reason StreamEndReason, err error) {
 		return
 	}
 	s.endOnce.Do(func() {
+		s.mu.Lock()
 		s.EndReason = reason
 		s.EndError = err
+		s.mu.Unlock()
 	})
+}
+
+func (s *StreamStatus) ForceEndReason(reason StreamEndReason, err error) {
+	if s == nil {
+		return
+	}
+	s.endOnce.Do(func() {})
+	s.mu.Lock()
+	s.EndReason = reason
+	s.EndError = err
+	s.mu.Unlock()
 }
 
 func (s *StreamStatus) RecordError(msg string) {
@@ -91,7 +112,8 @@ func (s *StreamStatus) IsNormalEnd() bool {
 	}
 	return s.EndReason == StreamEndReasonDone ||
 		s.EndReason == StreamEndReasonEOF ||
-		s.EndReason == StreamEndReasonHandlerStop
+		s.EndReason == StreamEndReasonHandlerStop ||
+		s.EndReason == StreamEndReasonQuotaExceeded
 }
 
 func (s *StreamStatus) Summary() string {

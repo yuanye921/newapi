@@ -19,7 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useQuery } from '@tanstack/react-query'
 import { ChevronDown, KeyRound, Settings2, WalletCards } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useForm, type SubmitErrorHandler } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -96,6 +96,7 @@ export function ApiKeysMutateDrawer({
 }: ApiKeyMutateDrawerProps) {
   const { t } = useTranslation()
   const isUpdate = !!currentRow
+  const originalKey = useRef<ApiKey | undefined>(undefined)
   const { triggerRefresh } = useApiKeys()
   const { status } = useStatus()
   const [isSubmitting, setIsSubmitting] = useState(false)
@@ -129,7 +130,16 @@ export function ApiKeysMutateDrawer({
     })
   )
   const backendHasAuto = groups.some((g) => g.value === 'auto')
-  const schema = getApiKeyFormSchema(t)
+  const schema = getApiKeyFormSchema(t, () => {
+    if (!isUpdate) {
+      return undefined
+    }
+    const orig = originalKey.current ?? currentRow
+    if (!orig || orig.unlimited_quota) {
+      return undefined
+    }
+    return transformApiKeyToFormDefaults(orig).remain_quota_dollars
+  })
 
   const form = useForm<ApiKeyFormValues>({
     resolver: zodResolver(schema),
@@ -139,11 +149,18 @@ export function ApiKeysMutateDrawer({
   // Load existing data when updating
   useEffect(() => {
     if (open && isUpdate && currentRow) {
+      let cancelled = false
+      originalKey.current = currentRow
+      form.reset(transformApiKeyToFormDefaults(currentRow))
       void getApiKey(currentRow.id).then((result) => {
-        if (result.success && result.data) {
+        if (!cancelled && result.success && result.data) {
+          originalKey.current = result.data
           form.reset(transformApiKeyToFormDefaults(result.data))
         }
       })
+      return () => {
+        cancelled = true
+      }
     } else if (open && !isUpdate) {
       form.reset(
         getApiKeyFormDefaultValues(defaultUseAutoGroup && backendHasAuto)
@@ -173,9 +190,17 @@ export function ApiKeysMutateDrawer({
       const basePayload = transformFormDataToPayload(data)
 
       if (isUpdate && currentRow) {
+        const original = originalKey.current ?? currentRow
+        const defaults = transformApiKeyToFormDefaults(original)
+        const quotaValueChanged =
+          data.remain_quota_dollars !== defaults.remain_quota_dollars ||
+          (defaults.unlimited_quota && !data.unlimited_quota)
+        const adjustQuota = !data.unlimited_quota && quotaValueChanged
         const result = await updateApiKey({
           ...basePayload,
           id: currentRow.id,
+          remain_quota: adjustQuota ? basePayload.remain_quota : undefined,
+          expected_remain_quota: adjustQuota ? original.remain_quota : undefined,
         })
         if (result.success) {
           toast.success(t(SUCCESS_MESSAGES.API_KEY_UPDATED))

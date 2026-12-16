@@ -114,18 +114,18 @@ export function getChannelCategories(t: TFunction): ChannelCategory[] {
         },
         {
           id: 'gemini-anti',
-          tag: '[anti量]',
-          searchKeyword: '[anti量]',
-          name: t('Antigravity High-Quality Tier'),
+          tag: '[anti量] / [anti特价]',
+          searchKeyword: '[anti',
+          name: t('Antigravity High-Quality · High-Cache & No-Cache Tiers'),
           billing: t('Token-based'),
           stars: 4,
-          models: 'gemini-4-carbon / gemini-4-neon / gemini-4-hydroge',
-          highlight: t('High Quality'),
+          models: 'gemini-4-carbon / gemini-4-neon / gemini-4-hydrogen',
+          highlight: t('High Cache vs. Low Base'),
           summary: t(
-            'Antigravity token-metered channel. Feels great to use with high reasoning and prose quality, though token rates are on the pricey side.'
+            'Antigravity high-quality token route with strong reasoning and prose, offered in two tiers: [anti量] has a higher base rate with high-hit prompt cache discounts, while [anti特价] offers a lower base rate with no upstream caching (the displayed cache price is not triggered; all input bills at full rate).'
           ),
           caveat: t(
-            'Token-based pricing is relatively expensive; best suited when reply quality matters most and budget allows.'
+            'Rough selection reference: around 20K–25K context is a general crossover guide—shorter chats or fresh saves usually cost less on [anti特价], while sustained longer-context sessions often benefit from [anti量] cache hits. However, this is not absolute: different client frontends, reply/thinking content length, and pause intervals (cache TTL expiration) all affect actual costs, so always refer to real usage logs.'
           ),
         },
         {

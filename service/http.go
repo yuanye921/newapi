@@ -23,19 +23,48 @@ func CloseResponseBodyGracefully(httpResponse *http.Response) {
 	}
 }
 
+var blockedUpstreamResponseHeaders = map[string]struct{}{
+	"content-length":           {},
+	"connection":               {},
+	"keep-alive":               {},
+	"proxy-authenticate":       {},
+	"proxy-authorization":      {},
+	"te":                       {},
+	"trailer":                  {},
+	"transfer-encoding":        {},
+	"upgrade":                  {},
+	"set-cookie":               {},
+	"server":                   {},
+	"x-powered-by":             {},
+	"via":                      {},
+	"alt-svc":                  {},
+	"cf-ray":                   {},
+	"cf-cache-status":          {},
+	"nel":                      {},
+	"report-to":                {},
+	"x-new-api-version":        {},
+	"x-new-api-other-ratios":   {},
+	"x-upstream-request-id":    {},
+	"auth-version":             {},
+	"specific_channel_version": {},
+}
+
 // ShouldCopyUpstreamHeader checks whether a given upstream response header
-// should be copied to the client response. It returns false for Content-Length
-// (managed separately) and X-Oneapi-Request-Id (to preserve the local instance
-// ID). When the upstream header is X-Oneapi-Request-Id, the value is captured
-// into the Gin context for later logging.
+// should be copied to the client response. It filters hop-by-hop headers,
+// upstream proxy/new-api fingerprints, upstream rate-limit pool headers, and
+// captures upstream X-Oneapi-Request-Id into the Gin context for logging.
 func ShouldCopyUpstreamHeader(c *gin.Context, k string, v []string) bool {
-	if strings.EqualFold(k, "Content-Length") {
-		return false
-	}
 	if strings.EqualFold(k, common.RequestIdKey) {
 		if c != nil && len(v) > 0 {
 			c.Set(common.UpstreamRequestIdKey, v[0])
 		}
+		return false
+	}
+	lower := strings.ToLower(strings.TrimSpace(k))
+	if _, blocked := blockedUpstreamResponseHeaders[lower]; blocked {
+		return false
+	}
+	if strings.HasPrefix(lower, "x-ratelimit-") || strings.HasPrefix(lower, "ratelimit-") {
 		return false
 	}
 	return true

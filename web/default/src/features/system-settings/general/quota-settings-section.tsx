@@ -49,6 +49,7 @@ import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
 import { useSettingsForm } from '../hooks/use-settings-form'
 import { useUpdateOption } from '../hooks/use-update-option'
+import { QuotaProtectionFields } from './quota-protection-fields'
 
 const quotaSchema = z.object({
   QuotaForNewUser: z.coerce.number().min(0),
@@ -61,11 +62,18 @@ const quotaSchema = z.object({
   }),
   quota_setting: z.object({
     enable_free_model_pre_consume: z.boolean(),
+    trust_quota: z.coerce.number().min(0),
+    default_pre_consume_completion_tokens: z.coerce.number().min(0),
+    enable_stream_quota_cutoff: z.boolean(),
+    max_overdraft_quota: z.coerce.number().min(0),
+    low_quota_concurrency_threshold: z.coerce.number().min(0),
+    low_quota_max_concurrency: z.coerce.number().min(0),
+    enable_upstream_error_rewrite: z.boolean(),
   }),
 })
 
-type QuotaFormValues = z.infer<typeof quotaSchema>
-type QuotaInputValue = number | ''
+export type QuotaFormValues = z.infer<typeof quotaSchema>
+export type QuotaInputValue = number | ''
 
 function formatQuotaInputValue(value: QuotaInputValue): string {
   return formatQuota(value === '' ? 0 : value)
@@ -262,6 +270,12 @@ export function QuotaSettingsSection({
                 )}
               />
             </SettingsFormGridItem>
+
+            <QuotaProtectionFields
+              form={form}
+              isPending={updateOption.isPending}
+              onNumberChange={handleNumberChange}
+            />
 
             <FormField
               control={form.control}

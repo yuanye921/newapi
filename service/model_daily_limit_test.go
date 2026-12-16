@@ -9,12 +9,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/setting/model_limit_setting"
 	"github.com/QuantumNous/new-api/types"
 
+	"github.com/alicebob/miniredis/v2"
 	"github.com/gin-gonic/gin"
+	"github.com/go-redis/redis/v8"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -65,6 +68,28 @@ func (store *fakeModelDailyLimitStore) Counts(_ context.Context, keys []string) 
 		}
 	}
 	return values, nil
+}
+
+func TestModelDailyLimitCountsAcrossSlots(t *testing.T) {
+	left, right := miniredis.RunT(t), miniredis.RunT(t)
+	client := redis.NewClusterClient(&redis.ClusterOptions{
+		Addrs: []string{left.Addr(), right.Addr()},
+		ClusterSlots: func(context.Context) ([]redis.ClusterSlot, error) {
+			return []redis.ClusterSlot{
+				{Start: 0, End: 8191, Nodes: []redis.ClusterNode{{Addr: left.Addr()}}},
+				{Start: 8192, End: 16383, Nodes: []redis.ClusterNode{{Addr: right.Addr()}}},
+			}, nil
+		},
+	})
+	old := common.RDB
+	common.RDB = client
+	t.Cleanup(func() { common.RDB = old; require.NoError(t, client.Close()) })
+	keys := []string{"limit:{user:1}", "limit:{user:3}", "limit:{user:2}"}
+	require.NoError(t, right.Set(keys[0], "9"))
+	require.NoError(t, left.Set(keys[2], "4"))
+	counts, err := (redisModelDailyLimitStore{}).Counts(t.Context(), keys)
+	require.NoError(t, err)
+	assert.Equal(t, []any{"9", nil, "4"}, counts)
 }
 
 func TestConsumeModelDailyLimitUnlimitedDoesNotNeedRedis(t *testing.T) {

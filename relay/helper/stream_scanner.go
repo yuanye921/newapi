@@ -18,6 +18,7 @@ import (
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
+	"github.com/QuantumNous/new-api/types"
 
 	"github.com/bytedance/gopkg/util/gopool"
 
@@ -255,6 +256,7 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 
 	dataChan := make(chan string, 10)
 	sr := newStreamResult(info.StreamStatus)
+	quotaGuard := service.NewStreamQuotaGuard(info)
 
 	wg.Add(1)
 	gopool.Go(func() {
@@ -267,6 +269,78 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 			wg.Done()
 		}()
 		for data := range dataChan {
+			if quotaGuard != nil {
+				allowForward, usageOnlyFrame, awaitTrailingUsage := quotaGuard.InspectFrame(data)
+				if !allowForward {
+					if usageOnlyFrame != "" {
+						// Preserve a genuine Claude stop event, reconstructed from
+						// only the stop reason and usage. Never forward rejected text.
+						prevDiscard := clientState.discardWrites.Load()
+						if awaitTrailingUsage || info.RelayFormat != types.RelayFormatClaude || !strings.Contains(usageOnlyFrame, `"stop_reason"`) {
+							clientState.discardWrites.Store(true)
+						}
+						sr.reset()
+						func() {
+							writeMutex.Lock()
+							defer writeMutex.Unlock()
+							dataHandler(usageOnlyFrame, sr)
+						}()
+						clientState.discardWrites.Store(prevDiscard)
+					}
+					logger.LogWarn(c, fmt.Sprintf("stream quota cutoff triggered: userId=%d tokenId=%d model=%s estimatedQuota=%d preConsumed=%d",
+						info.UserId, info.TokenId, info.OriginModelName, quotaGuard.EstimatedQuota(), info.FinalPreConsumedQuota))
+					info.StreamStatus.ForceEndReason(relaycommon.StreamEndReasonQuotaExceeded, nil)
+					if info.RelayFormat == types.RelayFormatOpenAIResponses {
+						func() {
+							writeMutex.Lock()
+							defer writeMutex.Unlock()
+							ExtendWriteDeadline(c)
+							if !shouldDiscardStreamWrite(c) && !requestContextDone(c) {
+								event := common.CustomEvent{Data: "event: error\n"}
+								if err := event.Render(c.Writer); err == nil {
+									event.Data = `data: {"type":"error","error":{"type":"insufficient_quota","code":"quota_exceeded","message":"Stream stopped because account or token quota was exhausted"}}`
+									_ = event.Render(c.Writer)
+									_ = FlushWriter(c)
+								}
+							}
+						}()
+					}
+					clientState.discardWrites.Store(true)
+					if awaitTrailingUsage {
+						trailingBill := ""
+						drainTimer := time.NewTimer(250 * time.Millisecond)
+						defer drainTimer.Stop()
+					drainLoop:
+						for {
+							select {
+							case trailingData, ok := <-dataChan:
+								if !ok {
+									break drainLoop
+								}
+								// An in-progress bill is a fallback until the final one arrives.
+								if stripped, final := service.ExtractResponsesUsageFrame(trailingData); stripped != "" {
+									trailingBill = stripped
+									if final {
+										break drainLoop
+									}
+								}
+							case <-drainTimer.C:
+								break drainLoop
+							}
+						}
+						if trailingBill != "" {
+							sr.reset()
+							func() {
+								writeMutex.Lock()
+								defer writeMutex.Unlock()
+								dataHandler(trailingBill, sr)
+							}()
+						}
+						info.StreamStatus.ForceEndReason(relaycommon.StreamEndReasonQuotaExceeded, nil)
+					}
+					return
+				}
+			}
 			sr.reset()
 			func() {
 				writeMutex.Lock()

@@ -70,7 +70,28 @@ func (redisModelDailyLimitStore) Consume(ctx context.Context, key string, limit 
 }
 
 func (redisModelDailyLimitStore) Counts(ctx context.Context, keys []string) ([]any, error) {
-	return common.RDB.MGet(ctx, keys...).Result()
+	// Model counters can live in different slots. Keep the result positions
+	// aligned with the requested models, including missing counters.
+	pipe := common.RDB.Pipeline()
+	reads := make([]*redis.StringCmd, len(keys))
+	for i, key := range keys {
+		reads[i] = pipe.Get(ctx, key)
+	}
+	if _, err := pipe.Exec(ctx); err != nil && !errors.Is(err, redis.Nil) {
+		return nil, err
+	}
+	values := make([]any, len(keys))
+	for i, read := range reads {
+		value, err := read.Result()
+		if errors.Is(err, redis.Nil) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		values[i] = value
+	}
+	return values, nil
 }
 
 var sharedModelDailyLimitStore modelDailyLimitStore = redisModelDailyLimitStore{}

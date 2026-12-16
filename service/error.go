@@ -8,12 +8,14 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/logger"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/types"
 )
 
@@ -250,6 +252,184 @@ func TaskErrorWrapper(err error, code string, statusCode int) *dto.TaskError {
 	}
 
 	return taskError
+}
+
+var upstreamSensitiveLeakKeywords = []string{
+	"insufficient_user_quota",
+	"pre_consume_token_quota_failed",
+	"low_quota_concurrency_limit",
+	"insufficient_quota",
+	"quota_not_enough",
+	"credit balance is too low",
+	"exceeded your current quota",
+	"billing_hard_limit_reached",
+	"billing_not_active",
+	"account_deactivated",
+	"account has been deactivated",
+	"invalid_api_key",
+	"incorrect api key",
+	"api key not valid",
+	"api_key_invalid",
+	"new_api_panic",
+	"channel:",
+	"额度不足",
+	"预扣费",
+	"剩余额度",
+	"余额不足",
+	"欠费",
+	"无效的令牌",
+	"令牌已过期",
+	"令牌状态不可用",
+	"令牌额度已用尽",
+	"用户已被封禁",
+	"无可用渠道",
+	"可用渠道失败",
+	"可用渠道不存在",
+	"无权访问",
+}
+
+var upstreamRequestIDPattern = regexp.MustCompile(`(?i)\s*\(request[ _-]?id:\s*[^)]*\)`)
+
+func stripUpstreamMetadataAndRequestID(msg string, rawMetas ...[]byte) string {
+	cleaned := strings.TrimSpace(msg)
+	for _, meta := range rawMetas {
+		if len(meta) == 0 {
+			continue
+		}
+		suffix := fmt.Sprintf(" (%s)", meta)
+		cleaned = strings.TrimSuffix(cleaned, suffix)
+	}
+	cleaned = upstreamRequestIDPattern.ReplaceAllString(cleaned, "")
+	return strings.TrimSpace(cleaned)
+}
+
+func normalizeRelayBrandType(errType string) string {
+	lower := strings.ToLower(strings.TrimSpace(errType))
+	if lower == "" || lower == "new_api_error" || lower == "one_api_error" || lower == "rix_api_error" || lower == "vo_api_error" {
+		return string(types.ErrorTypeUpstreamError)
+	}
+	return errType
+}
+
+// RewriteUpstreamErrorForClient sanitizes errors returned after an upstream channel
+// was invoked so upstream quota exhaustion, invalid channel keys, or nested relay
+// fingerprints (e.g. "new_api_error" / trailing upstream request IDs) never leak to
+// downstream API consumers. Raw errors remain intact for retry, auto-ban, and logs.
+func RewriteUpstreamErrorForClient(newApiErr *types.NewAPIError, localRequestID string) *types.NewAPIError {
+	if newApiErr == nil || !operation_setting.GetQuotaSetting().EnableUpstreamErrorRewrite {
+		return newApiErr
+	}
+
+	combined := strings.ToLower(newApiErr.Error() + " " + string(newApiErr.GetErrorCode()) + " " + string(newApiErr.Metadata))
+	var relayMeta []byte
+	switch upstreamErr := newApiErr.RelayError.(type) {
+	case types.OpenAIError:
+		relayMeta = upstreamErr.Metadata
+		combined += " " + strings.ToLower(upstreamErr.Message) + " " + strings.ToLower(upstreamErr.Type) + " " + strings.ToLower(fmt.Sprint(upstreamErr.Code)) + " " + strings.ToLower(string(upstreamErr.Metadata))
+	case *types.OpenAIError:
+		if upstreamErr != nil {
+			relayMeta = upstreamErr.Metadata
+			combined += " " + strings.ToLower(upstreamErr.Message) + " " + strings.ToLower(upstreamErr.Type) + " " + strings.ToLower(fmt.Sprint(upstreamErr.Code)) + " " + strings.ToLower(string(upstreamErr.Metadata))
+		}
+	case types.ClaudeError:
+		combined += " " + strings.ToLower(upstreamErr.Message) + " " + strings.ToLower(upstreamErr.Type)
+	case *types.ClaudeError:
+		if upstreamErr != nil {
+			combined += " " + strings.ToLower(upstreamErr.Message) + " " + strings.ToLower(upstreamErr.Type)
+		}
+	}
+
+	shouldMaskAsUnavailable := newApiErr.StatusCode == http.StatusUnauthorized ||
+		newApiErr.StatusCode == http.StatusPaymentRequired ||
+		types.IsChannelError(newApiErr) ||
+		newApiErr.GetErrorCode() == types.ErrorCodeDoRequestFailed
+
+	if !shouldMaskAsUnavailable {
+		for _, kw := range upstreamSensitiveLeakKeywords {
+			if strings.Contains(combined, kw) {
+				shouldMaskAsUnavailable = true
+				break
+			}
+		}
+	}
+
+	if shouldMaskAsUnavailable {
+		msg := "上游服务暂时繁忙或不可用，请稍后重试"
+		if localRequestID != "" {
+			msg = common.MessageWithRequestId(msg, localRequestID)
+		}
+		return types.WithOpenAIError(types.OpenAIError{
+			Message: msg,
+			Type:    string(types.ErrorTypeUpstreamError),
+			Code:    string(types.ErrorCodeUpstreamServiceUnavailable),
+		}, http.StatusServiceUnavailable)
+	}
+
+	// For non-sensitive upstream errors (e.g. 400 validation / 429 rate limit),
+	// strip raw upstream metadata, embedded "(request id: ...)" substrings, and nested relay brand types.
+	cleanBaseMsg := common.MaskSensitiveInfo(stripUpstreamMetadataAndRequestID(newApiErr.Error(), newApiErr.Metadata, relayMeta))
+	if localRequestID != "" && cleanBaseMsg != "" {
+		cleanBaseMsg = common.MessageWithRequestId(cleanBaseMsg, localRequestID)
+	}
+
+	cloned := *newApiErr
+	cloned.Metadata = nil
+	cloned.SetMessage(cleanBaseMsg)
+	switch upstreamErr := cloned.RelayError.(type) {
+	case types.OpenAIError:
+		cleanMsg := common.MaskSensitiveInfo(stripUpstreamMetadataAndRequestID(upstreamErr.Message, newApiErr.Metadata, upstreamErr.Metadata))
+		if localRequestID != "" && cleanMsg != "" {
+			cleanMsg = common.MessageWithRequestId(cleanMsg, localRequestID)
+		}
+		cleanCode := upstreamErr.Code
+		if codeStr, ok := cleanCode.(string); ok && strings.Contains(strings.ToLower(codeStr), "new_api") {
+			cleanCode = string(types.ErrorTypeUpstreamError)
+		}
+		cloned.RelayError = types.OpenAIError{
+			Message: cleanMsg,
+			Type:    normalizeRelayBrandType(upstreamErr.Type),
+			Param:   common.MaskSensitiveInfo(upstreamErr.Param),
+			Code:    cleanCode,
+		}
+	case *types.OpenAIError:
+		if upstreamErr != nil {
+			cleanMsg := common.MaskSensitiveInfo(stripUpstreamMetadataAndRequestID(upstreamErr.Message, newApiErr.Metadata, upstreamErr.Metadata))
+			if localRequestID != "" && cleanMsg != "" {
+				cleanMsg = common.MessageWithRequestId(cleanMsg, localRequestID)
+			}
+			cleanCode := upstreamErr.Code
+			if codeStr, ok := cleanCode.(string); ok && strings.Contains(strings.ToLower(codeStr), "new_api") {
+				cleanCode = string(types.ErrorTypeUpstreamError)
+			}
+			cloned.RelayError = &types.OpenAIError{
+				Message: cleanMsg,
+				Type:    normalizeRelayBrandType(upstreamErr.Type),
+				Param:   common.MaskSensitiveInfo(upstreamErr.Param),
+				Code:    cleanCode,
+			}
+		}
+	case types.ClaudeError:
+		cleanMsg := common.MaskSensitiveInfo(stripUpstreamMetadataAndRequestID(upstreamErr.Message, newApiErr.Metadata))
+		if localRequestID != "" && cleanMsg != "" {
+			cleanMsg = common.MessageWithRequestId(cleanMsg, localRequestID)
+		}
+		cloned.RelayError = types.ClaudeError{
+			Type:    normalizeRelayBrandType(upstreamErr.Type),
+			Message: cleanMsg,
+		}
+	case *types.ClaudeError:
+		if upstreamErr != nil {
+			cleanMsg := common.MaskSensitiveInfo(stripUpstreamMetadataAndRequestID(upstreamErr.Message, newApiErr.Metadata))
+			if localRequestID != "" && cleanMsg != "" {
+				cleanMsg = common.MessageWithRequestId(cleanMsg, localRequestID)
+			}
+			cloned.RelayError = &types.ClaudeError{
+				Type:    normalizeRelayBrandType(upstreamErr.Type),
+				Message: cleanMsg,
+			}
+		}
+	}
+	return &cloned
 }
 
 // TaskErrorFromAPIError 将 PreConsumeBilling 返回的 NewAPIError 转换为 TaskError。

@@ -1,8 +1,11 @@
 package service
 
 import (
+	"errors"
+	"fmt"
 	"time"
 
+	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
 )
 
@@ -29,6 +32,7 @@ type FundingSource interface {
 type WalletFunding struct {
 	userId   int
 	consumed int // 实际预扣的用户额度
+	refund   *model.QuotaRefund
 }
 
 func (w *WalletFunding) Source() string { return BillingSourceWallet }
@@ -37,7 +41,12 @@ func (w *WalletFunding) PreConsume(amount int) error {
 	if amount <= 0 {
 		return nil
 	}
-	if err := model.DecreaseUserQuota(w.userId, amount, false); err != nil {
+	remaining, err := model.PreConsumeUserQuota(w.userId, amount)
+	if err != nil {
+		if errors.Is(err, model.ErrInsufficientUserQuota) {
+			return fmt.Errorf("预扣费额度失败, 用户剩余额度: %s, 需要预扣费额度: %s",
+				logger.FormatQuota(remaining), logger.FormatQuota(amount))
+		}
 		return err
 	}
 	// 重试前补扣会再次预扣，退款时必须退回全部预扣额度。
@@ -52,7 +61,27 @@ func (w *WalletFunding) Settle(delta int) error {
 	if delta > 0 {
 		return model.DecreaseUserQuota(w.userId, delta, false)
 	}
-	return model.IncreaseUserQuota(w.userId, -delta, false)
+	if w.refund == nil {
+		w.refund = model.NewQuotaRefund(w.userId, -delta, 0, "", 0)
+	}
+	err := w.refund.Apply()
+	if err == nil {
+		w.refund = nil
+	}
+	return err
+}
+
+func (w *WalletFunding) SettleWithOverdraftCap(delta int, maxOverdraft int) (int, error) {
+	if delta == 0 {
+		return 0, nil
+	}
+	if delta < 0 {
+		if err := w.Settle(delta); err != nil {
+			return 0, err
+		}
+		return delta, nil
+	}
+	return model.DeductUserQuotaCappedAtOverdraft(w.userId, delta, maxOverdraft)
 }
 
 func (w *WalletFunding) Refund() error {
@@ -75,6 +104,8 @@ type SubscriptionFunding struct {
 	amount         int64 // 预扣的订阅额度（subConsume）
 	subscriptionId int
 	preConsumed    int64
+	extraConsumed  int
+	refund         *model.QuotaRefund
 	// 以下字段在 PreConsume 成功后填充，供 RelayInfo 同步使用
 	AmountTotal     int64
 	AmountUsedAfter int64
@@ -106,6 +137,12 @@ func (s *SubscriptionFunding) Settle(delta int) error {
 	if delta == 0 {
 		return nil
 	}
+	if delta < 0 {
+		if s.refund == nil {
+			s.refund = model.NewSubscriptionQuotaRefund(s.subscriptionId, -delta, 0, "", 0)
+		}
+		return s.refund.Apply()
+	}
 	return model.PostConsumeUserSubscriptionDelta(s.subscriptionId, int64(delta))
 }
 
@@ -113,9 +150,10 @@ func (s *SubscriptionFunding) Refund() error {
 	if s.preConsumed <= 0 {
 		return nil
 	}
-	return refundWithRetry(func() error {
-		return model.RefundSubscriptionPreConsume(s.requestId)
-	})
+	if s.subscriptionId > 0 {
+		return model.NewSubscriptionCancellation(s.requestId, s.subscriptionId, s.preConsumed, s.extraConsumed, 0, "", 0).Apply()
+	}
+	return refundWithRetry(func() error { return model.RefundSubscriptionPreConsume(s.requestId) })
 }
 
 // refundWithRetry 尝试多次执行退款操作以提高成功率，只能用于基于事务的退款函数！！！！！！

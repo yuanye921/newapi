@@ -12,11 +12,16 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
+	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
+	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 func TestGeminiChatHandlerTreatsUnblockedEmptyCandidatesAsCleanResponse(t *testing.T) {
@@ -807,4 +812,123 @@ func TestGeminiStreamHandlerEmptyUsageMetadataBuildsEstimatedBillingUsage(t *tes
 	require.Equal(t, usage.PromptTokens, usage.BillingUsage.GeminiUsageMetadata.PromptTokenCount)
 	require.Equal(t, usage.CompletionTokens, usage.BillingUsage.GeminiUsageMetadata.CandidatesTokenCount)
 	require.True(t, common.GetContextKeyBool(c, constant.ContextKeyLocalCountTokens))
+}
+
+func TestGeminiStreamCutoffPreservesThinkingUsageMetadataAndBlocksOversizedToolArgs(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	oldStreamingTimeout := constant.StreamingTimeout
+	constant.StreamingTimeout = 60
+	t.Cleanup(func() { constant.StreamingTimeout = oldStreamingTimeout })
+
+	db, err := gorm.Open(sqlite.Open("file:gemini_cutoff_usage?mode=memory&cache=shared"), &gorm.Config{})
+	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+
+	prevDB, prevLogDB, prevRedis, prevBatch := model.DB, model.LOG_DB, common.RedisEnabled, common.BatchUpdateEnabled
+	model.DB, model.LOG_DB, common.RedisEnabled, common.BatchUpdateEnabled = db, db, false, false
+	common.SetDatabaseTypes(common.DatabaseTypeSQLite, common.DatabaseTypeSQLite)
+	t.Cleanup(func() {
+		model.DB, model.LOG_DB, common.RedisEnabled, common.BatchUpdateEnabled = prevDB, prevLogDB, prevRedis, prevBatch
+	})
+	require.NoError(t, db.AutoMigrate(&model.User{}, &model.Token{}, &model.Channel{}, &model.Log{}))
+
+	qs := operation_setting.GetQuotaSetting()
+	oldCutoff, oldOverdraft, oldTrust := qs.EnableStreamQuotaCutoff, qs.MaxOverdraftQuota, qs.TrustQuota
+	qs.EnableStreamQuotaCutoff = true
+	qs.MaxOverdraftQuota = 25000
+	qs.TrustQuota = 0
+	t.Cleanup(func() {
+		qs.EnableStreamQuotaCutoff = oldCutoff
+		qs.MaxOverdraftQuota = oldOverdraft
+		qs.TrustQuota = oldTrust
+	})
+
+	u := model.User{Id: 801, Username: "gem_u", Quota: 15000, AffCode: "g801", Status: common.UserStatusEnabled}
+	tk := model.Token{Id: 802, UserId: 801, Key: "gem-token-802", Status: common.TokenStatusEnabled, RemainQuota: 15000, ExpiredTime: -1}
+	ch := model.Channel{Id: 803, Name: "gem-ch", Key: "k"}
+	require.NoError(t, db.Create(&u).Error)
+	require.NoError(t, db.Create(&tk).Error)
+	require.NoError(t, db.Create(&ch).Error)
+
+	bigText := strings.Repeat("word ", 600)
+	ssePayload := "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"ok\"}]}}]}\n\n" +
+		"data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"" + bigText + "\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":100,\"candidatesTokenCount\":200,\"thoughtsTokenCount\":1000,\"totalTokenCount\":1300}}\n\n"
+
+	rec := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(rec)
+	ctx.Request = httptest.NewRequest(http.MethodPost, "/v1beta/models/gemini-2.5-pro:streamGenerateContent?alt=sse", nil)
+	info := &relaycommon.RelayInfo{
+		IsStream:        true,
+		RelayFormat:     types.RelayFormatGemini,
+		UserId:          u.Id,
+		TokenId:         tk.Id,
+		TokenKey:        tk.Key,
+		OriginModelName: "gemini-2.5-pro",
+		ChannelMeta:     &relaycommon.ChannelMeta{ChannelId: ch.Id, UpstreamModelName: "gemini-2.5-pro"},
+		PriceData: types.PriceData{
+			ModelRatio:      1,
+			CompletionRatio: 50,
+			GroupRatioInfo:  types.GroupRatioInfo{GroupRatio: 1},
+		},
+	}
+	info.SetEstimatePromptTokens(100)
+	info.UserSetting.BillingPreference = "wallet_only"
+	require.Nil(t, service.PreConsumeBilling(ctx, 1000, info))
+
+	resp := &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     make(http.Header),
+		Body:       io.NopCloser(strings.NewReader(ssePayload)),
+	}
+	usage, apiErr := GeminiTextGenerationStreamHandler(ctx, info, resp)
+	require.Nil(t, apiErr)
+	assert.NotContains(t, rec.Body.String(), bigText)
+	assert.Equal(t, 1200, usage.CompletionTokens)
+
+	service.PostTextConsumeQuota(ctx, info, usage, nil)
+	require.NoError(t, db.First(&u, u.Id).Error)
+	require.NoError(t, db.First(&tk, tk.Id).Error)
+	require.NoError(t, db.First(&ch, ch.Id).Error)
+	assert.Equal(t, -25000, u.Quota)
+	assert.Equal(t, -25000, tk.RemainQuota)
+	assert.Equal(t, int64(60100), ch.UsedQuota)
+
+	// Object-valued Gemini functionCall.args must also be priced and blocked before delivery.
+	u2 := model.User{Id: 804, Username: "gem_u2", Quota: 2000, AffCode: "g804", Status: common.UserStatusEnabled}
+	tk2 := model.Token{Id: 805, UserId: 804, Key: "gem-token-805", Status: common.TokenStatusEnabled, UnlimitedQuota: true, ExpiredTime: -1}
+	require.NoError(t, db.Create(&u2).Error)
+	require.NoError(t, db.Create(&tk2).Error)
+	ctx2, _ := gin.CreateTestContext(httptest.NewRecorder())
+	ctx2.Request = httptest.NewRequest(http.MethodPost, "/v1beta/models/gemini-2.5-pro:streamGenerateContent?alt=sse", nil)
+	info2 := &relaycommon.RelayInfo{
+		IsStream:        true,
+		RelayFormat:     types.RelayFormatGemini,
+		UserId:          u2.Id,
+		TokenId:         tk2.Id,
+		TokenKey:        tk2.Key,
+		TokenUnlimited:  true,
+		OriginModelName: "gemini-2.5-pro",
+		ChannelMeta:     &relaycommon.ChannelMeta{ChannelId: ch.Id, UpstreamModelName: "gemini-2.5-pro"},
+		PriceData: types.PriceData{
+			ModelRatio:      1,
+			CompletionRatio: 50,
+			GroupRatioInfo:  types.GroupRatioInfo{GroupRatio: 1},
+		},
+	}
+	info2.UserSetting.BillingPreference = "wallet_only"
+	require.Nil(t, service.PreConsumeBilling(ctx2, 1000, info2))
+	fnFrame := `{"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"name":"write_file","args":{"content":"` + strings.Repeat("word ", 700) + `"}}}]}}]}`
+	guard := service.NewStreamQuotaGuard(info2)
+	require.NotNil(t, guard)
+	allowFn, _, _ := guard.InspectFrame(fnFrame)
+	assert.False(t, allowFn)
+
+	// Ordinary tool arguments may contain quota-like field names. Only
+	// usageMetadata is the provider's bill for a Gemini stream.
+	smallTool := `{"candidates":[{"content":{"parts":[{"functionCall":{"name":"set_limit","args":{"output_tokens":20000,"thoughtsTokenCount":20000}}}]}}]}`
+	guard = service.NewStreamQuotaGuard(info2)
+	allowFn, _, _ = guard.InspectFrame(smallTool)
+	assert.True(t, allowFn)
 }

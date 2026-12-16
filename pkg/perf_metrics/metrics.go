@@ -13,6 +13,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/setting/perf_metrics_setting"
+	"github.com/bytedance/gopkg/util/gopool"
 	"github.com/go-redis/redis/v8"
 )
 
@@ -45,7 +46,7 @@ func RecordRelaySample(info *relaycommon.RelayInfo, success bool, outputTokens i
 	if generationMs <= 0 {
 		generationMs = latencyMs
 	}
-	Record(Sample{
+	sample := Sample{
 		Model:        info.OriginModelName,
 		Group:        info.UsingGroup,
 		LatencyMs:    latencyMs,
@@ -54,7 +55,14 @@ func RecordRelaySample(info *relaycommon.RelayInfo, success bool, outputTokens i
 		Success:      success,
 		OutputTokens: outputTokens,
 		GenerationMs: generationMs,
-	})
+	}
+	// Snapshot relay fields before the request is released. Only the optional
+	// Redis write requires background work.
+	if common.RedisEnabled && common.RDB != nil {
+		gopool.Go(func() { Record(sample) })
+		return
+	}
+	Record(sample)
 }
 
 func Record(sample Sample) {
@@ -545,7 +553,8 @@ func recordRedis(key bucketKey, monitorBucketTs int64, sample Sample) {
 	defer cancel()
 
 	redisKey := redisBucketKey(key)
-	pipe := common.RDB.TxPipeline()
+	// Per-channel and global monitor buckets have independent Redis slots.
+	pipe := common.RDB.Pipeline()
 	pipe.HIncrBy(ctx, redisKey, "req", 1)
 	if sample.Success {
 		pipe.HIncrBy(ctx, redisKey, "ok", 1)

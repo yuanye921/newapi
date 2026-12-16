@@ -87,7 +87,20 @@ func SettleBilling(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, actualQuo
 		}
 
 		if err := relayInfo.Billing.Settle(actualQuota); err != nil {
-			return err
+			// Resolve a transient refund failure before computing the customer
+			// charge and writing the audit. Retry the original receipt only.
+			session, ok := relayInfo.Billing.(*BillingSession)
+			if !ok {
+				return err
+			}
+			session.mu.Lock()
+			if session.pendingRefund != nil {
+				err = session.settleRefundLocked(session.settledTargetQuota)
+			}
+			session.mu.Unlock()
+			if err != nil {
+				return err
+			}
 		}
 
 		// 发送额度通知（订阅计费使用订阅剩余额度）
@@ -107,4 +120,42 @@ func SettleBilling(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, actualQuo
 		return PostConsumeQuota(relayInfo, quotaDelta, relayInfo.FinalPreConsumedQuota, true)
 	}
 	return nil
+}
+
+// effectiveAuditCollectedQuota returns the exact quota currently held from the customer
+// for admin settlement_error auditing, even when actual usage is 0 and a pre-consume refund failed.
+func effectiveAuditCollectedQuota(relayInfo *relaycommon.RelayInfo, rawQuota int, settlementErr error) int {
+	if relayInfo == nil {
+		return 0
+	}
+	if collector, ok := relayInfo.Billing.(interface{ GetCollectedQuota() int }); ok {
+		return collector.GetCollectedQuota()
+	}
+	if relayInfo.OverdraftAudit != nil {
+		return relayInfo.OverdraftAudit.ChargedQuota
+	}
+	if settlementErr != nil {
+		return relayInfo.FinalPreConsumedQuota
+	}
+	return rawQuota
+}
+
+// effectiveChargedUserQuota returns the quota actually collected from the customer
+// after accounting for streaming overdraft caps or settlement DB write failures.
+func effectiveChargedUserQuota(relayInfo *relaycommon.RelayInfo, rawQuota int, settlementErr error) int {
+	if relayInfo == nil || rawQuota <= 0 {
+		return 0
+	}
+	if relayInfo.OverdraftAudit != nil {
+		return relayInfo.OverdraftAudit.ChargedQuota
+	}
+	if settlementErr != nil {
+		if collector, ok := relayInfo.Billing.(interface{ GetCollectedQuota() int }); ok {
+			// A pending refund is a liability, not a second consumption. The
+			// admin audit separately captures the full amount still held.
+			return min(rawQuota, collector.GetCollectedQuota())
+		}
+		return relayInfo.FinalPreConsumedQuota
+	}
+	return rawQuota
 }

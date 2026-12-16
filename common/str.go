@@ -19,7 +19,73 @@ var (
 	maskIPPattern     = regexp.MustCompile(`\b(?:\d{1,3}\.){3}\d{1,3}\b`)
 	// maskApiKeyPattern matches patterns like 'api_key:xxx' or "api_key:xxx" to mask the API key value
 	maskApiKeyPattern = regexp.MustCompile(`(['"]?)api_key:([^\s'"]+)(['"]?)`)
+
+	apiParameterRoots = map[string]struct{}{
+		"messages": {}, "message": {}, "tools": {}, "tool": {}, "functions": {}, "function": {},
+		"choices": {}, "choice": {}, "candidates": {}, "candidate": {}, "contents": {}, "content": {},
+		"parts": {}, "part": {}, "input": {}, "inputs": {}, "output": {}, "outputs": {},
+		"body": {}, "query": {}, "param": {}, "params": {}, "parameters": {}, "properties": {},
+		"items": {}, "schema": {}, "request": {}, "response": {}, "documents": {}, "document": {},
+		"files": {}, "file": {}, "prompt": {}, "prompts": {}, "system": {}, "modalities": {},
+		"reasoning": {}, "thinking": {},
+	}
+
+	nonDomainFieldLeaves = map[string]struct{}{
+		"content": {}, "role": {}, "type": {}, "text": {}, "value": {}, "values": {},
+		"arguments": {}, "properties": {}, "items": {}, "schema": {}, "required": {},
+		"description": {}, "format": {}, "index": {}, "delta": {}, "usage": {}, "status": {},
+		"param": {}, "params": {}, "detail": {}, "details": {}, "headers": {}, "metadata": {},
+		"instructions": {}, "temperature": {}, "tokens": {}, "modality": {}, "thinking": {},
+		"reasoning": {}, "refusal": {}, "strict": {},
+	}
+
+	ambiguousFieldLeaves = map[string]struct{}{
+		"name": {}, "id": {}, "data": {}, "url": {}, "model": {}, "code": {}, "user": {},
+		"file": {}, "files": {}, "image": {}, "audio": {}, "video": {}, "tool": {}, "tools": {},
+		"stream": {}, "chat": {}, "media": {}, "live": {},
+	}
 )
+
+func hasPureDigitSegment(segments []string) bool {
+	for _, seg := range segments {
+		if seg == "" {
+			continue
+		}
+		allDigits := true
+		for i := 0; i < len(seg); i++ {
+			if seg[i] < '0' || seg[i] > '9' {
+				allDigits = false
+				break
+			}
+		}
+		if allDigits {
+			return true
+		}
+	}
+	return false
+}
+
+func isAPIParameterFieldPath(candidate string) bool {
+	parts := strings.Split(strings.ToLower(candidate), ".")
+	if len(parts) < 2 {
+		return true
+	}
+	first := parts[0]
+	last := parts[len(parts)-1]
+	hasIndex := hasPureDigitSegment(parts[1 : len(parts)-1])
+
+	if _, ok := nonDomainFieldLeaves[last]; ok {
+		if _, rootOk := apiParameterRoots[first]; rootOk || hasIndex {
+			return true
+		}
+	}
+	if _, ok := ambiguousFieldLeaves[last]; ok {
+		if _, rootOk := apiParameterRoots[first]; rootOk && (hasIndex || len(parts) == 2) {
+			return true
+		}
+	}
+	return false
+}
 
 const LocalLogContentLimit = 2048
 
@@ -250,8 +316,11 @@ func MaskSensitiveInfo(str string) string {
 		return result
 	})
 
-	// Mask domain names without protocol (like openai.com, www.openai.com)
+	// Mask domain names without protocol (like openai.com, www.openai.com) while preserving JSON field paths (e.g. messages.0.content)
 	str = maskDomainPattern.ReplaceAllStringFunc(str, func(domain string) string {
+		if isAPIParameterFieldPath(domain) {
+			return domain
+		}
 		return maskHostForPlainDomain(domain)
 	})
 

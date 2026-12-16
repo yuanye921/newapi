@@ -10,6 +10,7 @@ import (
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/logger"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/types"
 
 	"github.com/gin-gonic/gin"
@@ -102,12 +103,87 @@ func ClaudeChunkData(c *gin.Context, resp dto.ClaudeResponse, data string) error
 	return FlushWriter(c)
 }
 
+func rewriteResponsesErrorObject(rawErr any, localRequestID string) map[string]any {
+	oaiErr := dto.GetOpenAIError(rawErr)
+	if oaiErr == nil {
+		return nil
+	}
+	wrapped := types.WithOpenAIError(*oaiErr, http.StatusBadGateway)
+	rewritten := service.RewriteUpstreamErrorForClient(wrapped, localRequestID)
+	clean := rewritten.ToOpenAIError()
+	out := map[string]any{
+		"type":    clean.Type,
+		"message": clean.Message,
+	}
+	if clean.Code != nil && clean.Code != "" {
+		out["code"] = clean.Code
+	}
+	if clean.Param != "" {
+		out["param"] = clean.Param
+	}
+	return out
+}
+
+func sanitizeResponsesStreamErrorData(c *gin.Context, data string) string {
+	var payload map[string]any
+	if err := common.UnmarshalJsonStr(data, &payload); err != nil {
+		return data
+	}
+	localReqID := ""
+	if c != nil {
+		localReqID = c.GetString(common.RequestIdKey)
+	}
+	changed := false
+	if topErr, ok := payload["error"]; ok && topErr != nil {
+		if sanitized := rewriteResponsesErrorObject(topErr, localReqID); sanitized != nil {
+			payload["error"] = sanitized
+			changed = true
+		}
+	} else if _, hasFlatMsg := payload["message"].(string); hasFlatMsg {
+		if oaiErr := dto.GetOpenAIError(payload); oaiErr != nil {
+			wrapped := types.WithOpenAIError(*oaiErr, http.StatusBadGateway)
+			rewritten := service.RewriteUpstreamErrorForClient(wrapped, localReqID)
+			clean := rewritten.ToOpenAIError()
+			payload["message"] = clean.Message
+			if clean.Code != nil && clean.Code != "" {
+				payload["code"] = clean.Code
+			}
+			if clean.Param != "" {
+				payload["param"] = clean.Param
+			} else if _, hasParam := payload["param"]; hasParam {
+				payload["param"] = nil
+			}
+			delete(payload, "metadata")
+			changed = true
+		}
+	}
+	if respObj, ok := payload["response"].(map[string]any); ok && respObj != nil {
+		if nestedErr, hasErr := respObj["error"]; hasErr && nestedErr != nil {
+			if sanitized := rewriteResponsesErrorObject(nestedErr, localReqID); sanitized != nil {
+				respObj["error"] = sanitized
+				changed = true
+			}
+		}
+	}
+	if !changed {
+		return data
+	}
+	encoded, err := common.Marshal(payload)
+	if err != nil {
+		return data
+	}
+	return string(encoded)
+}
+
 func ResponseChunkData(c *gin.Context, resp dto.ResponsesStreamResponse, data string) error {
 	if shouldDiscardStreamWrite(c) {
 		return nil
 	}
 	if requestContextDone(c) {
 		return fmt.Errorf("request context done: %w", c.Request.Context().Err())
+	}
+	if resp.Type == "response.failed" || resp.Type == "response.error" || resp.Type == "error" {
+		data = sanitizeResponsesStreamErrorData(c, data)
 	}
 
 	event := common.CustomEvent{Data: fmt.Sprintf("event: %s\n", resp.Type)}
@@ -180,11 +256,19 @@ func StreamErrorData(c *gin.Context, format types.RelayFormat, apiError *types.N
 		common.SetContextKey(c, constant.ContextKeyResponseStreamStatus, status)
 	}
 	status.RecordError(fmt.Sprintf("stream_error code=%s type=%s status=%d", apiError.GetErrorCode(), apiError.GetErrorType(), apiError.StatusCode))
+	clientErr := apiError
+	if clientErr != nil && ((c != nil && len(c.GetStringSlice("use_channel")) > 0) || clientErr.GetErrorType() != types.ErrorTypeNewAPIError) {
+		localReqID := ""
+		if c != nil {
+			localReqID = c.GetString(common.RequestIdKey)
+		}
+		clientErr = service.RewriteUpstreamErrorForClient(clientErr, localReqID)
+	}
 	if format == types.RelayFormatClaude {
-		_ = ClaudeData(c, dto.ClaudeResponse{Type: "error", Error: apiError.ToClaudeError()})
+		_ = ClaudeData(c, dto.ClaudeResponse{Type: "error", Error: clientErr.ToClaudeError()})
 		return
 	}
-	_ = ObjectData(c, gin.H{"error": apiError.ToOpenAIError()})
+	_ = ObjectData(c, gin.H{"error": clientErr.ToOpenAIError()})
 	Done(c)
 }
 

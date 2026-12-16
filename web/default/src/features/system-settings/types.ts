@@ -255,6 +255,13 @@ export type BillingSettings = {
   TopUpLink: string
   'general_setting.docs_link': string
   'quota_setting.enable_free_model_pre_consume': boolean
+  'quota_setting.trust_quota': number
+  'quota_setting.default_pre_consume_completion_tokens': number
+  'quota_setting.enable_stream_quota_cutoff': boolean
+  'quota_setting.max_overdraft_quota': number
+  'quota_setting.low_quota_concurrency_threshold': number
+  'quota_setting.low_quota_max_concurrency': number
+  'quota_setting.enable_upstream_error_rewrite': boolean
   QuotaPerUnit: number
   USDExchangeRate: number
   'general_setting.quota_display_type': string

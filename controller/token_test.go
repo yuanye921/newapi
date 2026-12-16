@@ -16,6 +16,8 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"gorm.io/driver/mysql"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
@@ -536,5 +538,102 @@ func TestGetTokenKeyRequiresOwnershipAndReturnsFullKey(t *testing.T) {
 	}
 	if strings.Contains(unauthorizedRecorder.Body.String(), token.Key) {
 		t.Fatalf("unauthorized key response leaked raw token key: %s", unauthorizedRecorder.Body.String())
+	}
+}
+
+func TestUpdateTokenQuotaIntent(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		fields  map[string]any
+		success bool
+		want    int
+	}{
+		{"omitted", map[string]any{}, true, 60},
+		{"switch to unlimited with placeholder", map[string]any{"unlimited_quota": true, "remain_quota": 0}, true, 60},
+		{"unchanged old form", map[string]any{"remain_quota": 100, "expected_remain_quota": 100}, true, 60},
+		{"stale adjustment", map[string]any{"remain_quota": 80, "expected_remain_quota": 100}, false, 60},
+		{"explicit zero", map[string]any{"remain_quota": 0, "expected_remain_quota": 60}, true, 0},
+		{"legacy adjustment", map[string]any{"remain_quota": 80}, true, 80},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := setupTokenControllerTestDB(t)
+			tk := seedToken(t, db, 1, "before", "test-edit-quota")
+			require.NoError(t, db.Model(tk).Updates(map[string]any{"remain_quota": 60, "used_quota": 40, "unlimited_quota": false}).Error)
+			body := tc.fields
+			body["id"], body["name"], body["expired_time"] = tk.Id, "after", -1
+			ctx, rec := newAuthenticatedContext(t, http.MethodPut, "/api/token/", body, tk.UserId)
+			UpdateToken(ctx)
+			resp := decodeAPIResponse(t, rec)
+			require.Equal(t, tc.success, resp.Success, resp.Message)
+			var stored model.Token
+			require.NoError(t, db.First(&stored, tk.Id).Error)
+			assert.Equal(t, tc.want, stored.RemainQuota)
+			assert.Equal(t, 40, stored.UsedQuota)
+			if tc.success {
+				assert.Equal(t, "after", stored.Name)
+			} else {
+				assert.Equal(t, "before", stored.Name)
+			}
+		})
+	}
+}
+
+func TestUpdateTokenQuotaIntentExhausted(t *testing.T) {
+	for _, tc := range []struct {
+		name, query        string
+		amount             int
+		unlimited, success bool
+	}{
+		{"top up", "", 5000, false, true},
+		{"switch to unlimited", "", 0, true, true},
+		{"status change only", "?status_only=true", 5000, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := setupTokenControllerTestDB(t)
+			tk := seedToken(t, db, 1, "before", "test-edit-exhausted")
+			require.NoError(t, db.Model(tk).Updates(map[string]any{
+				"remain_quota": 0, "unlimited_quota": false, "status": common.TokenStatusExhausted,
+			}).Error)
+			body := map[string]any{
+				"id": tk.Id, "name": "edited", "expired_time": -1, "status": common.TokenStatusEnabled,
+				"remain_quota": tc.amount, "expected_remain_quota": 0, "unlimited_quota": tc.unlimited,
+			}
+			ctx, rec := newAuthenticatedContext(t, http.MethodPut, "/api/token/"+tc.query, body, tk.UserId)
+			UpdateToken(ctx)
+			resp := decodeAPIResponse(t, rec)
+			require.Equal(t, tc.success, resp.Success, resp.Message)
+			var stored model.Token
+			require.NoError(t, db.First(&stored, tk.Id).Error)
+			if !tc.success {
+				assert.Equal(t, common.TokenStatusExhausted, stored.Status)
+				assert.False(t, stored.UnlimitedQuota)
+				assert.Zero(t, stored.RemainQuota)
+				return
+			}
+			assert.Equal(t, common.TokenStatusEnabled, stored.Status)
+			assert.Equal(t, tc.amount, stored.RemainQuota)
+			assert.Equal(t, tc.unlimited, stored.UnlimitedQuota)
+		})
+	}
+}
+
+func TestLedgerSwitchToFiniteLimit(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		current int
+	}{{"unchanged", 500000}, {"stale", -300000}} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := setupTokenControllerTestDB(t)
+			tk := seedToken(t, db, 1, "original", "edit-unlimited")
+			require.NoError(t, db.Model(tk).Updates(map[string]any{"remain_quota": tc.current, "unlimited_quota": true}).Error)
+			body := map[string]any{"id": tk.Id, "name": "edited", "expired_time": -1, "unlimited_quota": false, "remain_quota": 500000, "expected_remain_quota": 500000}
+			ctx, rec := newAuthenticatedContext(t, http.MethodPut, "/api/token/", body, tk.UserId)
+			UpdateToken(ctx)
+			assert.Equal(t, tc.current == 500000, decodeAPIResponse(t, rec).Success)
+			var stored model.Token
+			require.NoError(t, db.First(&stored, tk.Id).Error)
+			assert.Equal(t, tc.current, stored.RemainQuota)
+			assert.Equal(t, tc.current != 500000, stored.UnlimitedQuota)
+		})
 	}
 }

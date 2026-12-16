@@ -8,14 +8,20 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
+	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/service/relayconvert"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
+	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 func commonPointer[T any](value T) *T {
@@ -550,4 +556,92 @@ func TestOpenAIChatRequestToClaudeMessages_ClaudeOpus48ThinkingUsesAdaptiveHighE
 	require.Nil(t, claudeRequest.Temperature)
 	require.Nil(t, claudeRequest.TopP)
 	require.Nil(t, claudeRequest.TopK)
+}
+
+func TestLedgerClaudeTerminalUsage(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	oldStreamingTimeout := constant.StreamingTimeout
+	constant.StreamingTimeout = 60
+	t.Cleanup(func() { constant.StreamingTimeout = oldStreamingTimeout })
+
+	db, err := gorm.Open(sqlite.Open("file:claude_cutoff_usage?mode=memory&cache=shared"), &gorm.Config{})
+	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+
+	prevDB, prevLogDB, prevRedis, prevBatch := model.DB, model.LOG_DB, common.RedisEnabled, common.BatchUpdateEnabled
+	model.DB, model.LOG_DB, common.RedisEnabled, common.BatchUpdateEnabled = db, db, false, false
+	common.SetDatabaseTypes(common.DatabaseTypeSQLite, common.DatabaseTypeSQLite)
+	t.Cleanup(func() {
+		model.DB, model.LOG_DB, common.RedisEnabled, common.BatchUpdateEnabled = prevDB, prevLogDB, prevRedis, prevBatch
+	})
+	require.NoError(t, db.AutoMigrate(&model.User{}, &model.Token{}, &model.Channel{}, &model.Log{}))
+
+	qs := operation_setting.GetQuotaSetting()
+	oldCutoff, oldOverdraft, oldTrust := qs.EnableStreamQuotaCutoff, qs.MaxOverdraftQuota, qs.TrustQuota
+	qs.EnableStreamQuotaCutoff = true
+	qs.MaxOverdraftQuota = 25000
+	qs.TrustQuota = 0
+	t.Cleanup(func() {
+		qs.EnableStreamQuotaCutoff = oldCutoff
+		qs.MaxOverdraftQuota = oldOverdraft
+		qs.TrustQuota = oldTrust
+	})
+
+	u := model.User{Id: 801, Username: "claude_u", Quota: 15000, AffCode: "g801", Status: common.UserStatusEnabled}
+	tk := model.Token{Id: 802, UserId: 801, Key: "gem-token-802", Status: common.TokenStatusEnabled, RemainQuota: 15000, ExpiredTime: -1}
+	ch := model.Channel{Id: 803, Name: "gem-ch", Key: "k"}
+	require.NoError(t, db.Create(&u).Error)
+	require.NoError(t, db.Create(&tk).Error)
+	require.NoError(t, db.Create(&ch).Error)
+
+	ssePayload := `data: {"type":"message_start","message":{"id":"msg","role":"assistant","usage":{"input_tokens":100,"output_tokens":0}}}
+
+data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"ok"}}
+
+data: {"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":null},"usage":{"output_tokens":1000}}
+
+data: {"type":"message_stop"}
+
+`
+	rec := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(rec)
+	ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+	info := &relaycommon.RelayInfo{
+		IsStream:        true,
+		RelayFormat:     types.RelayFormatClaude,
+		UserId:          u.Id,
+		TokenId:         tk.Id,
+		TokenKey:        tk.Key,
+		OriginModelName: "claude-local",
+		ChannelMeta:     &relaycommon.ChannelMeta{ChannelId: ch.Id, UpstreamModelName: "claude-local"},
+		PriceData: types.PriceData{
+			ModelRatio:      1,
+			CompletionRatio: 50,
+			GroupRatioInfo:  types.GroupRatioInfo{GroupRatio: 1},
+		},
+	}
+	info.SetEstimatePromptTokens(100)
+	info.UserSetting.BillingPreference = "wallet_only"
+	require.Nil(t, service.PreConsumeBilling(ctx, 1000, info))
+
+	resp := &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     make(http.Header),
+		Body:       io.NopCloser(strings.NewReader(ssePayload)),
+	}
+	usage, apiErr := ClaudeStreamHandler(ctx, resp, info)
+	require.Nil(t, apiErr)
+	assert.Contains(t, rec.Body.String(), "end_turn")
+	assert.Equal(t, 1000, usage.CompletionTokens)
+
+	service.PostTextConsumeQuota(ctx, info, usage, nil)
+	require.NoError(t, db.First(&u, u.Id).Error)
+	require.NoError(t, db.First(&tk, tk.Id).Error)
+	require.NoError(t, db.First(&ch, ch.Id).Error)
+	assert.Equal(t, -25000, u.Quota)
+	assert.Equal(t, -25000, tk.RemainQuota)
+	assert.Equal(t, int64(50100), ch.UsedQuota)
+	assert.Equal(t, 40000, tk.UsedQuota)
 }

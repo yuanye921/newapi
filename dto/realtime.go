@@ -1,6 +1,10 @@
 package dto
 
-import "github.com/QuantumNous/new-api/types"
+import (
+	"encoding/json"
+
+	"github.com/QuantumNous/new-api/types"
+)
 
 const (
 	RealtimeEventTypeError              = "error"
@@ -15,6 +19,10 @@ const (
 	RealtimeEventTypeSessionUpdated                 = "session.updated"
 	RealtimeEventTypeSessionCreated                 = "session.created"
 	RealtimeEventResponseAudioDelta                 = "response.audio.delta"
+	RealtimeEventResponseOutputAudioDelta           = "response.output_audio.delta"
+	RealtimeEventResponseOutputTranscriptDelta      = "response.output_audio_transcript.delta"
+	RealtimeEventResponseOutputTextDelta            = "response.output_text.delta"
+	RealtimeEventResponseTextDelta                  = "response.text.delta"
 	RealtimeEventResponseAudioTranscriptionDelta    = "response.audio_transcript.delta"
 	RealtimeEventResponseFunctionCallArgumentsDelta = "response.function_call_arguments.delta"
 	RealtimeEventResponseFunctionCallArgumentsDone  = "response.function_call_arguments.done"
@@ -25,16 +33,27 @@ type RealtimeEvent struct {
 	EventId string `json:"event_id"`
 	Type    string `json:"type"`
 	//PreviousItemId string `json:"previous_item_id"`
-	Session  *RealtimeSession   `json:"session,omitempty"`
-	Item     *RealtimeItem      `json:"item,omitempty"`
-	Error    *types.OpenAIError `json:"error,omitempty"`
-	Response *RealtimeResponse  `json:"response,omitempty"`
-	Delta    string             `json:"delta,omitempty"`
-	Audio    string             `json:"audio,omitempty"`
+	Session      *RealtimeSession   `json:"session,omitempty"`
+	Item         *RealtimeItem      `json:"item,omitempty"`
+	Error        *types.OpenAIError `json:"error,omitempty"`
+	Response     *RealtimeResponse  `json:"response,omitempty"`
+	Delta        string             `json:"delta,omitempty"`
+	Text         string             `json:"text,omitempty"`
+	Transcript   string             `json:"transcript,omitempty"`
+	Arguments    json.RawMessage    `json:"arguments,omitempty"`
+	ResponseID   string             `json:"response_id,omitempty"`
+	ItemID       string             `json:"item_id,omitempty"`
+	OutputIndex  *int               `json:"output_index,omitempty"`
+	ContentIndex *int               `json:"content_index,omitempty"`
+	Audio        string             `json:"audio,omitempty"`
 }
 
 type RealtimeResponse struct {
-	Usage *RealtimeUsage `json:"usage"`
+	Instructions string         `json:"instructions,omitempty"`
+	Input        []RealtimeItem `json:"input,omitempty"`
+	ID           string         `json:"id,omitempty"`
+	Usage        *RealtimeUsage `json:"usage"`
+	Output       []RealtimeItem `json:"output,omitempty"`
 }
 
 type RealtimeUsage struct {
@@ -71,6 +90,7 @@ type RealTimeTool struct {
 }
 
 type RealtimeItem struct {
+	Output    json.RawMessage   `json:"output,omitempty"`
 	Id        string            `json:"id"`
 	Type      string            `json:"type"`
 	Status    string            `json:"status"`
@@ -78,6 +98,8 @@ type RealtimeItem struct {
 	Content   []RealtimeContent `json:"content"`
 	Name      *string           `json:"name,omitempty"`
 	ToolCalls any               `json:"tool_calls,omitempty"`
+	Arguments json.RawMessage   `json:"arguments,omitempty"`
+	Text      string            `json:"text,omitempty"`
 	CallId    string            `json:"call_id,omitempty"`
 }
 type RealtimeContent struct {

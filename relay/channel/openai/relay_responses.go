@@ -81,6 +81,7 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 
 	var usage = &dto.Usage{}
 	var responseTextBuilder strings.Builder
+	deliveredTracker := service.NewResponsesDeliveredTextTracker()
 	var started bool
 
 	helper.StreamScannerHandler(c, resp, info, func(data string, sr *helper.StreamResult) {
@@ -102,6 +103,19 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 		if (streamResponse.Type == "response.completed" || streamResponse.Type == "response.done") &&
 			streamResponse.Response != nil && !info.HasResponseFailed() {
 			sr.Done()
+		}
+		if deliveredTracker.RecordForwardedFrame(data) {
+			info.MarkMeaningfulOutput()
+		}
+		// Keep the last cumulative bill for an early EOF or a later cutoff.
+		// A provider's final response can still replace these estimates.
+		running := streamResponse.Usage
+		if streamResponse.Response != nil && streamResponse.Response.Usage != nil {
+			running = streamResponse.Response.Usage
+		}
+		if running != nil {
+			usage.PromptTokens = max(usage.PromptTokens, running.InputTokens)
+			usage.CompletionTokens = max(usage.CompletionTokens, running.OutputTokens)
 		}
 		switch streamResponse.Type {
 		case "response.completed", "response.done", "response.failed", "response.incomplete", "response.cancelled", "response.canceled":
@@ -131,13 +145,6 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 					c.Set("image_generation_call_size", streamResponse.Response.GetSize())
 				}
 			}
-		case "response.output_text.delta", "response.refusal.delta",
-			"response.reasoning_summary_text.delta", "response.reasoning_text.delta", "response.function_call_arguments.delta":
-			// 处理输出文本
-			responseTextBuilder.WriteString(streamResponse.Delta)
-			if strings.TrimSpace(streamResponse.Delta) != "" {
-				info.MarkMeaningfulOutput()
-			}
 		case dto.ResponsesOutputTypeItemDone:
 			// 函数调用处理
 			if streamResponse.Item != nil {
@@ -157,8 +164,11 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 	})
 
 	if usage.CompletionTokens == 0 {
-		// 计算输出文本的 token 数量
-		tempStr := responseTextBuilder.String()
+		// 计算已放行且去重后的输出文本与工具参数 token 数量
+		tempStr := deliveredTracker.Text()
+		if tempStr == "" {
+			tempStr = responseTextBuilder.String()
+		}
 		if len(tempStr) > 0 {
 			// 非正常结束，使用输出文本的 token 数量
 			completionTokens := service.CountTextToken(tempStr, info.UpstreamModelName)

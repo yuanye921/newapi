@@ -169,6 +169,14 @@ type RelayInfo struct {
 	// It is surfaced onto the consume/task log's admin_info for auditing.
 	QuotaClamp *common.QuotaClamp
 
+	// OverdraftAudit records when final post-stream settlement capped the user charge
+	// at -MaxOverdraftQuota while upstream reported higher usage (e.g. hidden reasoning tokens).
+	OverdraftAudit *OverdraftCapAudit
+
+	// RealtimeCumulativeQuota tracks cumulative per-turn quota reserved on a Realtime WebSocket session
+	// so PostWssConsumeQuota settles only the net difference instead of double-charging.
+	RealtimeCumulativeQuota int
+
 	// TieredBillingSnapshot captures tiered billing rules at pre-consume time.
 	// Auto-group retries refresh its group-dependent fields before each attempt.
 	// Non-nil only when billing mode is "tiered_expr".

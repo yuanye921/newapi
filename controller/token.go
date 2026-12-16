@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -252,57 +253,87 @@ func DeleteToken(c *gin.Context) {
 func UpdateToken(c *gin.Context) {
 	userId := c.GetInt("id")
 	statusOnly := c.Query("status_only")
-	token := model.Token{}
-	err := c.ShouldBindJSON(&token)
+	var request struct {
+		model.Token
+		RemainQuota         *int `json:"remain_quota"`
+		ExpectedRemainQuota *int `json:"expected_remain_quota"`
+	}
+	err := c.ShouldBindJSON(&request)
 	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
+	token := request.Token
+	newRemain := request.RemainQuota
+	if token.UnlimitedQuota {
+		// Older clients submit a placeholder zero when hiding the balance field.
+		newRemain = nil
+	}
 	if len(token.Name) > 50 {
 		common.ApiErrorI18n(c, i18n.MsgTokenNameTooLong)
 		return
-	}
-	if !token.UnlimitedQuota {
-		if token.RemainQuota < 0 {
-			common.ApiErrorI18n(c, i18n.MsgTokenQuotaNegative)
-			return
-		}
-		maxQuotaValue := int((1000000000 * common.QuotaPerUnit))
-		if token.RemainQuota > maxQuotaValue {
-			common.ApiErrorI18n(c, i18n.MsgTokenQuotaExceedMax, map[string]any{"Max": maxQuotaValue})
-			return
-		}
 	}
 	cleanToken, err := model.GetTokenByIds(token.Id, userId)
 	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
+	if statusOnly == "" && !token.UnlimitedQuota {
+		if cleanToken.UnlimitedQuota {
+			// Enabling a finite limit is always an explicit balance edit.
+			if newRemain == nil || request.ExpectedRemainQuota == nil {
+				common.ApiErrorI18n(c, i18n.MsgTokenQuotaChanged)
+				return
+			}
+		} else if newRemain != nil && request.ExpectedRemainQuota != nil && *newRemain == *request.ExpectedRemainQuota {
+			// Older forms sent the original balance on metadata-only edits.
+			newRemain = nil
+		}
+	}
+	if statusOnly == "" && newRemain != nil {
+		if *newRemain < 0 {
+			common.ApiErrorI18n(c, i18n.MsgTokenQuotaNegative)
+			return
+		}
+		maxQuotaValue := int((1000000000 * common.QuotaPerUnit))
+		if *newRemain > maxQuotaValue {
+			common.ApiErrorI18n(c, i18n.MsgTokenQuotaExceedMax, map[string]any{"Max": maxQuotaValue})
+			return
+		}
+	}
 	if token.Status == common.TokenStatusEnabled {
 		if cleanToken.Status == common.TokenStatusExpired && cleanToken.ExpiredTime <= common.GetTimestamp() && cleanToken.ExpiredTime != -1 {
 			common.ApiErrorI18n(c, i18n.MsgTokenExpiredCannotEnable)
 			return
 		}
-		if cleanToken.Status == common.TokenStatusExhausted && cleanToken.RemainQuota <= 0 && !cleanToken.UnlimitedQuota {
+		addsQuota := statusOnly == "" && (token.UnlimitedQuota || (newRemain != nil && *newRemain > 0))
+		if cleanToken.Status == common.TokenStatusExhausted && cleanToken.RemainQuota <= 0 && !cleanToken.UnlimitedQuota && !addsQuota {
 			common.ApiErrorI18n(c, i18n.MsgTokenExhaustedCannotEable)
 			return
 		}
 	}
 	if statusOnly != "" {
 		cleanToken.Status = token.Status
+		err = cleanToken.SelectUpdate()
 	} else {
-		// If you add more fields, please also update token.Update()
+		if expected := request.ExpectedRemainQuota; newRemain != nil && expected != nil && *expected != cleanToken.RemainQuota {
+			common.ApiErrorI18n(c, i18n.MsgTokenQuotaChanged)
+			return
+		}
 		cleanToken.Name = token.Name
 		cleanToken.ExpiredTime = token.ExpiredTime
-		cleanToken.RemainQuota = token.RemainQuota
 		cleanToken.UnlimitedQuota = token.UnlimitedQuota
 		cleanToken.ModelLimitsEnabled = token.ModelLimitsEnabled
 		cleanToken.ModelLimits = token.ModelLimits
 		cleanToken.AllowIps = token.AllowIps
 		cleanToken.Group = token.Group
 		cleanToken.CrossGroupRetry = token.CrossGroupRetry
+		err = cleanToken.UpdateWithQuota(newRemain)
 	}
-	err = cleanToken.Update()
+	if errors.Is(err, model.ErrTokenQuotaChanged) {
+		common.ApiErrorI18n(c, i18n.MsgTokenQuotaChanged)
+		return
+	}
 	if err != nil {
 		common.ApiError(c, err)
 		return

@@ -1,10 +1,12 @@
 package service
 
 import (
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"math"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -301,6 +303,26 @@ func EstimateRequestToken(c *gin.Context, meta *types.TokenCountMeta, info *rela
 }
 
 func CountTokenRealtime(info *relaycommon.RelayInfo, request dto.RealtimeEvent, model string) (int, int, error) {
+	return new(RealtimeTurnCounter).Count(info, request, model)
+}
+
+// Output belongs to one response. Input acknowledgements may arrive after
+// response.done, so recent input identities live across response boundaries.
+type RealtimeTurnCounter struct {
+	output             ResponsesDeliveredTextTracker
+	inputs             []string
+	unnamedInputs      [][sha256.Size]byte
+	inputAudioDuration float64
+	inputAudioCount    int
+}
+
+func (t *RealtimeTurnCounter) ResetTurn() {
+	t.output = ResponsesDeliveredTextTracker{}
+	t.inputAudioDuration = 0
+	t.inputAudioCount = 0
+}
+
+func (t *RealtimeTurnCounter) Count(info *relaycommon.RelayInfo, request dto.RealtimeEvent, model string) (int, int, error) {
 	audioToken := 0
 	textToken := 0
 	switch request.Type {
@@ -309,36 +331,107 @@ func CountTokenRealtime(info *relaycommon.RelayInfo, request dto.RealtimeEvent, 
 			msgTokens := CountTextToken(request.Session.Instructions, model)
 			textToken += msgTokens
 		}
-	case dto.RealtimeEventResponseAudioDelta:
+	case dto.RealtimeEventResponseAudioDelta, dto.RealtimeEventResponseOutputAudioDelta:
 		// count audio token
 		atk, err := CountAudioTokenOutput(request.Delta, info.OutputAudioFormat)
 		if err != nil {
 			return 0, 0, fmt.Errorf("error counting audio token: %v", err)
 		}
 		audioToken += atk
-	case dto.RealtimeEventResponseAudioTranscriptionDelta, dto.RealtimeEventResponseFunctionCallArgumentsDelta:
-		// count text token
-		tkm := CountTextToken(request.Delta, model)
-		textToken += tkm
-	case dto.RealtimeEventInputAudioBufferAppend:
-		// count audio token
-		atk, err := CountAudioTokenInput(request.Audio, info.InputAudioFormat)
-		if err != nil {
-			return 0, 0, fmt.Errorf("error counting audio token: %v", err)
+	case dto.RealtimeEventResponseAudioTranscriptionDelta, dto.RealtimeEventResponseFunctionCallArgumentsDelta,
+		dto.RealtimeEventResponseOutputTextDelta, dto.RealtimeEventResponseTextDelta, dto.RealtimeEventResponseOutputTranscriptDelta,
+		"response.output_text.done", "response.text.done", "response.audio_transcript.done", "response.output_audio_transcript.done",
+		dto.RealtimeEventResponseFunctionCallArgumentsDone, "response.output_item.done":
+		kind := "output_text"
+		if strings.Contains(request.Type, "transcript") {
+			kind = "audio_transcript"
 		}
-		audioToken += atk
-	case dto.RealtimeEventConversationItemCreated:
-		if request.Item != nil {
-			switch request.Item.Type {
-			case "message":
-				for _, content := range request.Item.Content {
-					if content.Type == "input_text" {
-						tokens := CountTextToken(content.Text, model)
-						textToken += tokens
+		if strings.Contains(request.Type, "arguments") {
+			kind = "arguments"
+		}
+		index, content := 0, 0
+		if request.OutputIndex != nil {
+			index = *request.OutputIndex
+		}
+		if request.ContentIndex != nil && kind != "arguments" {
+			content = *request.ContentIndex
+		}
+		if strings.HasSuffix(request.Type, ".delta") {
+			slot := t.output.findOrBindSlot(request.OutputIndex != nil, index, request.ItemID, kind, content, true)
+			slot.text.WriteString(request.Delta)
+			return CountTextToken(request.Delta, model), 0, nil
+		}
+		if request.Type == "response.output_item.done" && request.Item != nil {
+			textToken = t.countItem(*request.Item, index, request.OutputIndex != nil, model)
+		} else {
+			text := request.Text
+			if kind == "audio_transcript" {
+				text = request.Transcript
+			}
+			if kind == "arguments" {
+				text = common.JsonRawMessageToString(request.Arguments)
+			}
+			textToken = t.countSnapshot(request.ItemID, index, request.OutputIndex != nil, kind, content, text, model)
+		}
+	case dto.RealtimeEventInputAudioBufferAppend:
+		// Price the accumulated duration so many tiny frames cannot each
+		// round down to zero. Provider usage still replaces the estimate.
+		duration, err := parseAudio(request.Audio, info.InputAudioFormat)
+		if err != nil {
+			return 0, 0, err
+		}
+		t.inputAudioDuration += duration
+		count := common.QuotaFromFloat(t.inputAudioDuration / 60 * 100 / 0.06)
+		audioToken = count - t.inputAudioCount
+		t.inputAudioCount = count
+	case dto.RealtimeEventTypeResponseCreate:
+		if request.Response != nil {
+			textToken = CountTextToken(request.Response.Instructions, model)
+			for _, item := range request.Response.Input {
+				text, audio, err := countRealtimeInputItem(item, model, info.InputAudioFormat)
+				if err != nil {
+					return 0, 0, err
+				}
+				textToken += text
+				audioToken += audio
+			}
+		}
+	case dto.RealtimeEventTypeConversationCreate, dto.RealtimeEventConversationItemCreated:
+		item := request.Item
+		if item == nil || (item.Type != "message" && item.Type != "function_call_output") || (request.Type == dto.RealtimeEventConversationItemCreated && item.Role == "assistant") {
+			break
+		}
+		const recentInputLimit = 4096
+		if item.Id != "" {
+			if slices.Contains(t.inputs, item.Id) {
+				break
+			}
+			// Bound memory on long-lived sessions. Append only, so a rejected
+			// candidate frame cannot change the accepted input history.
+			if len(t.inputs) == recentInputLimit {
+				t.inputs = t.inputs[1:]
+			}
+			t.inputs = append(t.inputs, item.Id)
+		}
+		// Server-generated voice activity notifications can interleave with
+		// echoes. Only a matching billable payload consumes one outstanding ID-less input.
+		created := request.Type == dto.RealtimeEventConversationItemCreated
+		if (!created && item.Id == "") || (created && len(t.unnamedInputs) > 0) {
+			if signature, ok := realtimeInputSignature(*item); ok {
+				if created {
+					if idx := slices.Index(t.unnamedInputs, signature); idx >= 0 {
+						t.unnamedInputs = slices.Delete(t.unnamedInputs, idx, idx+1)
+						break
 					}
+				} else {
+					if len(t.unnamedInputs) == recentInputLimit {
+						t.unnamedInputs = t.unnamedInputs[1:]
+					}
+					t.unnamedInputs = append(t.unnamedInputs, signature)
 				}
 			}
 		}
+		return countRealtimeInputItem(*item, model, info.InputAudioFormat)
 	case dto.RealtimeEventTypeResponseDone:
 		// count tools token
 		if !info.IsFirstRequest {
@@ -352,6 +445,88 @@ func CountTokenRealtime(info *relaycommon.RelayInfo, request dto.RealtimeEvent, 
 		}
 	}
 	return textToken, audioToken, nil
+}
+
+// Hash only billable content, ignoring server-added IDs, status and transcripts.
+func realtimeInputSignature(item dto.RealtimeItem) ([sha256.Size]byte, bool) {
+	h := sha256.New()
+	hasContent := false
+	if item.Type == "function_call_output" {
+		if output := common.JsonRawMessageToString(item.Output); output != "" {
+			fmt.Fprintf(h, "output:%d:%s", len(output), output)
+			hasContent = true
+		}
+	}
+	for _, part := range item.Content {
+		switch part.Type {
+		case "text", "input_text", "output_text":
+			if part.Text != "" {
+				fmt.Fprintf(h, "text:%d:%s", len(part.Text), part.Text)
+				hasContent = true
+			}
+		case "input_audio":
+			if part.Audio != "" {
+				fmt.Fprintf(h, "audio:%d:%s", len(part.Audio), part.Audio)
+				hasContent = true
+			}
+		}
+	}
+	return [sha256.Size]byte(h.Sum(nil)), hasContent
+}
+
+func countRealtimeInputItem(item dto.RealtimeItem, model, format string) (int, int, error) {
+	text, audio := 0, 0
+	if item.Type == "function_call_output" {
+		text = CountTextToken(common.JsonRawMessageToString(item.Output), model)
+	}
+	for _, content := range item.Content {
+		switch content.Type {
+		case "input_text", "text", "output_text":
+			text += CountTextToken(content.Text, model)
+		case "input_audio":
+			n, err := CountAudioTokenInput(content.Audio, format)
+			if err != nil {
+				return 0, 0, err
+			}
+			audio += n
+		}
+	}
+	return text, audio, nil
+}
+
+// A done snapshot may repeat an earlier delta or contain a previously
+// unsent suffix. Keep identities separate even when two items say the same thing.
+func (t *RealtimeTurnCounter) countSnapshot(id string, index int, hasIndex bool, kind string, content int, text, model string) int {
+	if text == "" {
+		return 0
+	}
+	slot := t.output.findOrBindSlot(hasIndex, index, id, kind, content, true)
+	prev := slot.text.String()
+	if strings.HasPrefix(prev, text) {
+		return 0
+	}
+	newText := strings.TrimPrefix(text, prev)
+	slot.text.Reset()
+	slot.text.WriteString(text)
+	return CountTextToken(newText, model)
+}
+
+func (t *RealtimeTurnCounter) countItem(item dto.RealtimeItem, index int, hasIndex bool, model string) int {
+	n := t.countSnapshot(item.Id, index, hasIndex, "arguments", 0, common.JsonRawMessageToString(item.Arguments), model)
+	n += t.countSnapshot(item.Id, index, hasIndex, "output_text", 0, item.Text, model)
+	for i, part := range item.Content {
+		n += t.countSnapshot(item.Id, index, hasIndex, "output_text", i, part.Text, model)
+		n += t.countSnapshot(item.Id, index, hasIndex, "audio_transcript", i, part.Transcript, model)
+	}
+	return n
+}
+
+func (t *RealtimeTurnCounter) FinalOutput(items []dto.RealtimeItem, model string) int {
+	total := 0
+	for i, item := range items {
+		total += t.countItem(item, i, true, model)
+	}
+	return total
 }
 
 func CountTokenInput(input any, model string) int {

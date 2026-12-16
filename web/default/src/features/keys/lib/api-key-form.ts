@@ -22,13 +22,16 @@ import { z } from 'zod'
 import { parseQuotaFromDollars, quotaUnitsToDollars } from '@/lib/format'
 
 import { DEFAULT_GROUP } from '../constants'
-import { type ApiKeyFormData, type ApiKey } from '../types'
+import type { ApiKeyFormData, ApiKey } from '../types'
 
 // ============================================================================
 // Form Schema
 // ============================================================================
 
-export function getApiKeyFormSchema(t: TFunction) {
+export function getApiKeyFormSchema(
+  t: TFunction,
+  getPreservedDollars?: () => number | undefined
+) {
   return z
     .object({
       name: z.string().min(1, t('Please enter a name')),
@@ -43,6 +46,14 @@ export function getApiKeyFormSchema(t: TFunction) {
     })
     .superRefine((data, ctx) => {
       if (data.unlimited_quota) {
+        return
+      }
+
+      const preserved = getPreservedDollars?.()
+      if (
+        preserved !== undefined &&
+        data.remain_quota_dollars === preserved
+      ) {
         return
       }
 
