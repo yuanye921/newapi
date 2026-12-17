@@ -173,3 +173,31 @@ func TestApplyFinalPrefillCompatibilityUsesConvertedFormat(t *testing.T) {
 	assert.Equal(t, "user", gjson.GetBytes(updated, "input.1.role").String())
 	assert.Equal(t, ".", gjson.GetBytes(updated, "input.1.content").String())
 }
+
+func TestPreparePassThroughRequestBodyAppliesInlinePostSystem(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	original := `{"model":"test","messages":[{"role":"system","content":"top"},{"role":"user","content":"turn1"},{"role":"system","content":"depth0"}]}`
+	request := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(original))
+	request.Header.Set("Content-Type", "application/json")
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = request
+	t.Cleanup(func() { common.CleanupBodyStorage(c) })
+	info := &relaycommon.RelayInfo{
+		RelayFormat: types.RelayFormatOpenAI,
+		RelayMode:   relayconstant.RelayModeChatCompletions,
+		ChannelMeta: &relaycommon.ChannelMeta{ChannelSetting: dto.ChannelSettings{InlinePostSystemEnabled: true}},
+	}
+
+	body, closer, err := preparePassThroughRequestBody(c, info)
+	require.NoError(t, err)
+	require.NotNil(t, closer)
+	t.Cleanup(func() { _ = closer.Close() })
+	updated, err := io.ReadAll(body)
+	require.NoError(t, err)
+
+	assert.Equal(t, "system", gjson.GetBytes(updated, "messages.0.role").String())
+	assert.Equal(t, "top", gjson.GetBytes(updated, "messages.0.content").String())
+	assert.Equal(t, "user", gjson.GetBytes(updated, "messages.2.role").String())
+	assert.Equal(t, "[System instruction]: depth0", gjson.GetBytes(updated, "messages.2.content").String())
+	assert.Equal(t, int64(len(updated)), info.UpstreamRequestBodySize)
+}

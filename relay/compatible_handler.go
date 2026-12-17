@@ -34,6 +34,9 @@ func TextHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types
 	if err != nil {
 		return types.NewError(fmt.Errorf("failed to copy request to GeneralOpenAIRequest: %w", err), types.ErrorCodeInvalidRequest, types.ErrOptionWithSkipRetry())
 	}
+	if inlinePostSystemEnabledForRequest(info) {
+		relaycommon.ApplyInlinePostSystem(request)
+	}
 	if prefillCompatibilityEnabledForRequest(info) {
 		relaycommon.ApplyPrefillCompatibility(request)
 	}
@@ -184,6 +187,10 @@ func TextHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types
 			if err != nil {
 				return newAPIErrorFromParamOverride(err)
 			}
+		}
+		jsonData, err = applyFinalInlinePostSystem(info, jsonData)
+		if err != nil {
+			return types.NewError(err, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())
 		}
 		jsonData, err = applyFinalPrefillCompatibility(info, jsonData)
 		if err != nil {

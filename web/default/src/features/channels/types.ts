@@ -85,6 +85,7 @@ export interface ChannelSettings {
   proxy?: string
   pass_through_body_enabled?: boolean
   prefill_compatibility_enabled?: boolean
+  inline_post_system_enabled?: boolean
   system_prompt?: string
   system_prompt_override?: boolean
 }

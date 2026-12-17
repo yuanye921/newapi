@@ -16,6 +16,7 @@ type ChannelSettings struct {
 	Proxy                       string `json:"proxy"`
 	PassThroughBodyEnabled      bool   `json:"pass_through_body_enabled,omitempty"`
 	PrefillCompatibilityEnabled bool   `json:"prefill_compatibility_enabled,omitempty"`
+	InlinePostSystemEnabled     bool   `json:"inline_post_system_enabled,omitempty"`
 	SystemPrompt                string `json:"system_prompt,omitempty"`
 	SystemPromptOverride        bool   `json:"system_prompt_override,omitempty"`
 }

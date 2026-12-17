@@ -190,6 +190,7 @@ export const channelFormSchema = z
     proxy: z.string().optional(),
     pass_through_body_enabled: z.boolean().optional(),
     prefill_compatibility_enabled: z.boolean().optional(),
+    inline_post_system_enabled: z.boolean().optional(),
     system_prompt: z.string().optional(),
     system_prompt_override: z.boolean().optional(),
     // Type-specific settings (stored in settings JSON)
@@ -331,6 +332,7 @@ export const CHANNEL_FORM_DEFAULT_VALUES: ChannelFormValues = {
   proxy: '',
   pass_through_body_enabled: false,
   prefill_compatibility_enabled: false,
+  inline_post_system_enabled: false,
   system_prompt: '',
   system_prompt_override: false,
   // Type-specific settings
@@ -370,6 +372,7 @@ export function transformChannelToFormDefaults(
     proxy: '',
     pass_through_body_enabled: false,
     prefill_compatibility_enabled: false,
+    inline_post_system_enabled: false,
     system_prompt: '',
     system_prompt_override: false,
   }
@@ -384,6 +387,7 @@ export function transformChannelToFormDefaults(
         pass_through_body_enabled: parsed.pass_through_body_enabled || false,
         prefill_compatibility_enabled:
           parsed.prefill_compatibility_enabled || false,
+        inline_post_system_enabled: parsed.inline_post_system_enabled || false,
         system_prompt: parsed.system_prompt || '',
         system_prompt_override: parsed.system_prompt_override || false,
       }
@@ -503,6 +507,7 @@ function buildSettingJSON(formData: ChannelFormValues): string {
     pass_through_body_enabled: formData.pass_through_body_enabled || false,
     prefill_compatibility_enabled:
       formData.prefill_compatibility_enabled || false,
+    inline_post_system_enabled: formData.inline_post_system_enabled || false,
     system_prompt: formData.system_prompt || '',
     system_prompt_override: formData.system_prompt_override || false,
   }

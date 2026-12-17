@@ -11,6 +11,31 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+func inlinePostSystemEnabledForRequest(info *relaycommon.RelayInfo) bool {
+	if info == nil || info.ChannelMeta == nil || !info.ChannelSetting.InlinePostSystemEnabled {
+		return false
+	}
+	switch info.RelayFormat {
+	case types.RelayFormatOpenAI:
+		return info.RelayMode == relayconstant.RelayModeChatCompletions
+	case types.RelayFormatOpenAIResponses:
+		return info.RelayMode == relayconstant.RelayModeResponses
+	default:
+		return false
+	}
+}
+
+func applyFinalInlinePostSystem(info *relaycommon.RelayInfo, data []byte) ([]byte, error) {
+	if !inlinePostSystemEnabledForRequest(info) {
+		return data, nil
+	}
+	updated, _, err := relaycommon.ApplyInlinePostSystemJSON(data, info.GetFinalRequestRelayFormat())
+	if err != nil {
+		return nil, err
+	}
+	return updated, nil
+}
+
 func prefillCompatibilityEnabledForRequest(info *relaycommon.RelayInfo) bool {
 	if info == nil || info.ChannelMeta == nil || !info.ChannelSetting.PrefillCompatibilityEnabled {
 		return false
@@ -47,7 +72,9 @@ func preparePassThroughRequestBody(c *gin.Context, info *relaycommon.RelayInfo) 
 		return nil, nil, err
 	}
 	info.UpstreamRequestBodySize = storage.Size()
-	if !prefillCompatibilityEnabledForRequest(info) {
+	applyInline := inlinePostSystemEnabledForRequest(info)
+	applyPrefill := prefillCompatibilityEnabledForRequest(info)
+	if !applyInline && !applyPrefill {
 		return common.ReaderOnly(storage), nil, nil
 	}
 
@@ -55,9 +82,27 @@ func preparePassThroughRequestBody(c *gin.Context, info *relaycommon.RelayInfo) 
 	if err != nil {
 		return nil, nil, err
 	}
-	updated, changed, err := relaycommon.ApplyPrefillCompatibilityJSON(data, info.RelayFormat)
-	if err != nil {
-		return nil, nil, err
+	updated := data
+	changed := false
+	if applyInline {
+		var inlineChanged bool
+		updated, inlineChanged, err = relaycommon.ApplyInlinePostSystemJSON(updated, info.RelayFormat)
+		if err != nil {
+			return nil, nil, err
+		}
+		if inlineChanged {
+			changed = true
+		}
+	}
+	if applyPrefill {
+		var prefillChanged bool
+		updated, prefillChanged, err = relaycommon.ApplyPrefillCompatibilityJSON(updated, info.RelayFormat)
+		if err != nil {
+			return nil, nil, err
+		}
+		if prefillChanged {
+			changed = true
+		}
 	}
 	if !changed {
 		return common.ReaderOnly(storage), nil, nil

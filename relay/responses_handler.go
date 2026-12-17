@@ -69,6 +69,9 @@ func ResponsesHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *
 	if err != nil {
 		return types.NewError(fmt.Errorf("failed to copy request to GeneralOpenAIRequest: %w", err), types.ErrorCodeInvalidRequest, types.ErrOptionWithSkipRetry())
 	}
+	if inlinePostSystemEnabledForRequest(info) {
+		relaycommon.ApplyInlinePostSystem(request)
+	}
 	if prefillCompatibilityEnabledForRequest(info) {
 		relaycommon.ApplyPrefillCompatibility(request)
 	}

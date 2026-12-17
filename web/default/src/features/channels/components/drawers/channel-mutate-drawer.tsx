@@ -285,6 +285,7 @@ const SENSITIVE_FORM_FIELDS = [
   'proxy',
   'pass_through_body_enabled',
   'prefill_compatibility_enabled',
+  'inline_post_system_enabled',
   'system_prompt',
   'system_prompt_override',
   'allow_service_tier',
@@ -339,6 +340,7 @@ function hasAdvancedSettingsValues(values: ChannelFormValues): boolean {
     values.thinking_to_content ||
     values.pass_through_body_enabled ||
     values.prefill_compatibility_enabled ||
+    values.inline_post_system_enabled ||
     values.system_prompt_override ||
     values.claude_beta_query ||
     values.upstream_model_update_check_enabled ||
@@ -745,6 +747,9 @@ export function ChannelMutateDrawer({
   const currentPrefillCompatibilityEnabled = form.watch(
     'prefill_compatibility_enabled'
   )
+  const currentInlinePostSystemEnabled = form.watch(
+    'inline_post_system_enabled'
+  )
   const currentDisableTaskPollingSleep = form.watch(
     'disable_task_polling_sleep'
   )
@@ -1013,6 +1018,7 @@ export function ChannelMutateDrawer({
     currentThinkingToContent ||
     currentPassThroughBodyEnabled ||
     currentPrefillCompatibilityEnabled ||
+    currentInlinePostSystemEnabled ||
     currentDisableTaskPollingSleep ||
     currentProxy?.trim() ||
     currentSystemPrompt?.trim() ||
@@ -4150,6 +4156,31 @@ export function ChannelMutateDrawer({
                                       <FormDescription>
                                         {t(
                                           'When a text request ends with an assistant or model message, append a user message containing "." to avoid upstream prefill errors'
+                                        )}
+                                      </FormDescription>
+                                    </div>
+                                    <FormControl>
+                                      <Switch
+                                        checked={field.value}
+                                        onCheckedChange={field.onChange}
+                                      />
+                                    </FormControl>
+                                  </FormItem>
+                                )}
+                              />
+
+                              <FormField
+                                control={form.control}
+                                name='inline_post_system_enabled'
+                                render={({ field }) => (
+                                  <FormItem className='flex items-center justify-between px-4 py-3'>
+                                    <div className='space-y-0.5'>
+                                      <FormLabel>
+                                        {t('Inline Post-History System')}
+                                      </FormLabel>
+                                      <FormDescription>
+                                        {t(
+                                          'Convert system or developer messages after the first conversation turn into in-place user messages prefixed with "[System instruction]: " so upstream converters do not hoist depth prompts to the top'
                                         )}
                                       </FormDescription>
                                     </div>
