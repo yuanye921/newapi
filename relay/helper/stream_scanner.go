@@ -43,6 +43,10 @@ type streamClientState struct {
 	discardWrites        atomic.Bool
 }
 
+func ShouldDiscardStreamWrite(c *gin.Context) bool {
+	return shouldDiscardStreamWrite(c)
+}
+
 func shouldDiscardStreamWrite(c *gin.Context) bool {
 	if c == nil {
 		return false

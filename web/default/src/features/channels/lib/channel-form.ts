@@ -191,6 +191,7 @@ export const channelFormSchema = z
     pass_through_body_enabled: z.boolean().optional(),
     prefill_compatibility_enabled: z.boolean().optional(),
     inline_post_system_enabled: z.boolean().optional(),
+    complete_stream_on_disconnect_enabled: z.boolean().optional(),
     system_prompt: z.string().optional(),
     system_prompt_override: z.boolean().optional(),
     // Type-specific settings (stored in settings JSON)
@@ -333,6 +334,7 @@ export const CHANNEL_FORM_DEFAULT_VALUES: ChannelFormValues = {
   pass_through_body_enabled: false,
   prefill_compatibility_enabled: false,
   inline_post_system_enabled: false,
+  complete_stream_on_disconnect_enabled: false,
   system_prompt: '',
   system_prompt_override: false,
   // Type-specific settings
@@ -373,6 +375,7 @@ export function transformChannelToFormDefaults(
     pass_through_body_enabled: false,
     prefill_compatibility_enabled: false,
     inline_post_system_enabled: false,
+    complete_stream_on_disconnect_enabled: false,
     system_prompt: '',
     system_prompt_override: false,
   }
@@ -388,6 +391,8 @@ export function transformChannelToFormDefaults(
         prefill_compatibility_enabled:
           parsed.prefill_compatibility_enabled || false,
         inline_post_system_enabled: parsed.inline_post_system_enabled || false,
+        complete_stream_on_disconnect_enabled:
+          parsed.complete_stream_on_disconnect_enabled || false,
         system_prompt: parsed.system_prompt || '',
         system_prompt_override: parsed.system_prompt_override || false,
       }
@@ -508,6 +513,8 @@ function buildSettingJSON(formData: ChannelFormValues): string {
     prefill_compatibility_enabled:
       formData.prefill_compatibility_enabled || false,
     inline_post_system_enabled: formData.inline_post_system_enabled || false,
+    complete_stream_on_disconnect_enabled:
+      formData.complete_stream_on_disconnect_enabled || false,
     system_prompt: formData.system_prompt || '',
     system_prompt_override: formData.system_prompt_override || false,
   }

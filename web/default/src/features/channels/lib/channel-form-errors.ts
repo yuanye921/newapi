@@ -40,6 +40,7 @@ const ADVANCED_SETTINGS_FIELDS = new Set<FieldPath<ChannelFormValues>>([
   'pass_through_body_enabled',
   'prefill_compatibility_enabled',
   'inline_post_system_enabled',
+  'complete_stream_on_disconnect_enabled',
   'proxy',
   'system_prompt',
   'system_prompt_override',

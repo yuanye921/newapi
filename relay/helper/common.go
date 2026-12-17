@@ -75,7 +75,7 @@ func SetEventStreamHeaders(c *gin.Context) {
 }
 
 func ClaudeData(c *gin.Context, resp dto.ClaudeResponse) error {
-	if requestContextDone(c) {
+	if shouldDiscardStreamWrite(c) || requestContextDone(c) {
 		return nil
 	}
 

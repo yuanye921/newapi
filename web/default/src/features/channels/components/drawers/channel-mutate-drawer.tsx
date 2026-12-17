@@ -286,6 +286,7 @@ const SENSITIVE_FORM_FIELDS = [
   'pass_through_body_enabled',
   'prefill_compatibility_enabled',
   'inline_post_system_enabled',
+  'complete_stream_on_disconnect_enabled',
   'system_prompt',
   'system_prompt_override',
   'allow_service_tier',
@@ -341,6 +342,7 @@ function hasAdvancedSettingsValues(values: ChannelFormValues): boolean {
     values.pass_through_body_enabled ||
     values.prefill_compatibility_enabled ||
     values.inline_post_system_enabled ||
+    values.complete_stream_on_disconnect_enabled ||
     values.system_prompt_override ||
     values.claude_beta_query ||
     values.upstream_model_update_check_enabled ||
@@ -750,6 +752,9 @@ export function ChannelMutateDrawer({
   const currentInlinePostSystemEnabled = form.watch(
     'inline_post_system_enabled'
   )
+  const currentCompleteStreamOnDisconnectEnabled = form.watch(
+    'complete_stream_on_disconnect_enabled'
+  )
   const currentDisableTaskPollingSleep = form.watch(
     'disable_task_polling_sleep'
   )
@@ -1019,6 +1024,7 @@ export function ChannelMutateDrawer({
     currentPassThroughBodyEnabled ||
     currentPrefillCompatibilityEnabled ||
     currentInlinePostSystemEnabled ||
+    currentCompleteStreamOnDisconnectEnabled ||
     currentDisableTaskPollingSleep ||
     currentProxy?.trim() ||
     currentSystemPrompt?.trim() ||
@@ -4181,6 +4187,31 @@ export function ChannelMutateDrawer({
                                       <FormDescription>
                                         {t(
                                           'Convert system or developer messages after the first conversation turn into in-place user messages prefixed with "[System instruction]: " so upstream converters do not hoist depth prompts to the top'
+                                        )}
+                                      </FormDescription>
+                                    </div>
+                                    <FormControl>
+                                      <Switch
+                                        checked={field.value}
+                                        onCheckedChange={field.onChange}
+                                      />
+                                    </FormControl>
+                                  </FormItem>
+                                )}
+                              />
+
+                              <FormField
+                                control={form.control}
+                                name='complete_stream_on_disconnect_enabled'
+                                render={({ field }) => (
+                                  <FormItem className='flex items-center justify-between px-4 py-3'>
+                                    <div className='space-y-0.5'>
+                                      <FormLabel>
+                                        {t('Drain Stream on Client Disconnect')}
+                                      </FormLabel>
+                                      <FormDescription>
+                                        {t(
+                                          'Keep reading the upstream stream in the background until final usage arrives when a client disconnects mid-stream, ensuring accurate token billing on non-cancellable upstreams (such as OpenRouter)'
                                         )}
                                       </FormDescription>
                                     </div>

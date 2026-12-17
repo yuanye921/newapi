@@ -242,6 +242,9 @@ func (info *RelayInfo) ShouldCancelUpstreamOnClientGone() bool {
 	if info.RelayMode == relayconstant.RelayModeRealtime {
 		return true
 	}
+	if info.ChannelMeta != nil && info.ChannelSetting.CompleteStreamOnDisconnectEnabled {
+		return false
+	}
 	return info.IsStream && !info.PriceData.UsePrice
 }
 

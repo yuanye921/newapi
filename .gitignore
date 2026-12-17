@@ -37,6 +37,24 @@ token_estimator_test.go
 skills-lock.json
 .playwright-mcp
 
+# Machine-local compilers, review runs and browser captures.
+/.gocache[0-9]*/
+/.toolchains/
+/.toolchains[0-9]*/
+/go-temp.zip
+/go*.windows-amd64.zip
+/.playwright-cli/
+/output/playwright/
+/bt-login.js
+/bt-session.json
+/network-all.txt
+/xterm-network.txt
+/model-plaza-body.json
+/model-plaza-response*.json
+/pricing-*.json
+/current.png
+/current[0-9]*.png
+
 # Local-only live probes and scratch test workspaces.
 .local-tests/
 service/relayconvert/chat_responses_live_local_test.go

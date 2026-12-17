@@ -347,6 +347,70 @@ func TestStreamScannerHandler_PerCallClientCancelDrainsUpstream(t *testing.T) {
 	assert.NotContains(t, recorder.Body.String(), "second")
 }
 
+func TestStreamScannerHandler_TokenPricedChannelDrainToggleDrainsUpstream(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	pr, pw := io.Pipe()
+	t.Cleanup(func() {
+		_ = pr.Close()
+		_ = pw.Close()
+	})
+
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil).WithContext(ctx)
+
+	resp := &http.Response{Body: pr}
+	info := &relaycommon.RelayInfo{
+		DisablePing: true,
+		IsStream:    true,
+		ChannelMeta: &relaycommon.ChannelMeta{},
+	}
+	info.ChannelSetting.CompleteStreamOnDisconnectEnabled = true
+
+	var frames []string
+	firstHandled := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		StreamScannerHandler(c, resp, info, func(data string, sr *StreamResult) {
+			frames = append(frames, data)
+			if writeErr := StringData(c, data); writeErr != nil {
+				sr.Stop(writeErr)
+			}
+			if data == `{"choices":[{"delta":{"content":"first"}}]}` {
+				close(firstHandled)
+			}
+		})
+		close(done)
+	}()
+
+	_, err := fmt.Fprint(pw, "data: {\"choices\":[{\"delta\":{\"content\":\"first\"}}]}\n")
+	require.NoError(t, err)
+	select {
+	case <-firstHandled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for first chunk")
+	}
+
+	cancel()
+	_, err = fmt.Fprint(pw, "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":850,\"total_tokens\":950}}\ndata: [DONE]\n")
+	require.NoError(t, err, "token-priced stream with CompleteStreamOnDisconnectEnabled must drain final usage frame")
+
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("handler did not finish after draining upstream")
+	}
+
+	require.Len(t, frames, 2)
+	assert.Contains(t, frames[1], `"completion_tokens":850`)
+	require.NotNil(t, info.StreamStatus)
+	assert.Equal(t, relaycommon.StreamEndReasonDone, info.StreamStatus.EndReason)
+	assert.Contains(t, recorder.Body.String(), "first")
+	assert.NotContains(t, recorder.Body.String(), "850")
+}
+
 // ---------- Ping tests ----------
 
 func TestStreamScannerHandler_PingSentDuringSlowUpstream(t *testing.T) {

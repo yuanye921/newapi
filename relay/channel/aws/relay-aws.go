@@ -272,16 +272,25 @@ func awsStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, a *Adaptor) (
 			stream.Close()
 		})
 	}
+	cancelOnClientGone := info.ShouldCancelUpstreamOnClientGone()
 	stopCloseWatcher := make(chan struct{})
 	go func() {
-		select {
-		case <-c.Request.Context().Done():
-			if info.StreamStatus == nil {
-				info.StreamStatus = relaycommon.NewStreamStatus()
+		if cancelOnClientGone {
+			select {
+			case <-c.Request.Context().Done():
+				if info.StreamStatus == nil {
+					info.StreamStatus = relaycommon.NewStreamStatus()
+				}
+				info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonClientGone, c.Request.Context().Err())
+				cancel()
+				closeStream()
+			case <-ctx.Done():
+				closeStream()
+			case <-stopCloseWatcher:
 			}
-			info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonClientGone, c.Request.Context().Err())
-			cancel()
-			closeStream()
+			return
+		}
+		select {
 		case <-ctx.Done():
 			closeStream()
 		case <-stopCloseWatcher:
@@ -322,6 +331,10 @@ streamLoop:
 			respErr := claude.HandleStreamResponseData(c, info, claudeInfo, string(v.Value.Bytes))
 			if respErr != nil {
 				if c.Request.Context().Err() != nil {
+					if !cancelOnClientGone {
+						started = true
+						continue
+					}
 					if info.StreamStatus == nil {
 						info.StreamStatus = relaycommon.NewStreamStatus()
 					}

@@ -86,6 +86,7 @@ export interface ChannelSettings {
   pass_through_body_enabled?: boolean
   prefill_compatibility_enabled?: boolean
   inline_post_system_enabled?: boolean
+  complete_stream_on_disconnect_enabled?: boolean
   system_prompt?: string
   system_prompt_override?: boolean
 }
