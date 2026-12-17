@@ -7,6 +7,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
+	"github.com/QuantumNous/new-api/setting/model_setting"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
 )
@@ -36,8 +37,31 @@ func applyFinalInlinePostSystem(info *relaycommon.RelayInfo, data []byte) ([]byt
 	return updated, nil
 }
 
+func isPrefillCompatibilityActive(info *relaycommon.RelayInfo) bool {
+	if info == nil {
+		return false
+	}
+	if info.ChannelMeta != nil && info.ChannelSetting.PrefillCompatibilityEnabled {
+		return true
+	}
+	globalSettings := model_setting.GetGlobalSettings()
+	if globalSettings.PrefillCompatibilityEnabled {
+		return true
+	}
+	if !globalSettings.AutoPrefillCompatibilityEnabled {
+		return false
+	}
+	if model_setting.ModelRequiresPrefillCompatibility(info.OriginModelName) {
+		return true
+	}
+	if info.ChannelMeta != nil && model_setting.ModelRequiresPrefillCompatibility(info.UpstreamModelName) {
+		return true
+	}
+	return info.GetFinalRequestRelayFormat() == types.RelayFormatGemini
+}
+
 func prefillCompatibilityEnabledForRequest(info *relaycommon.RelayInfo) bool {
-	if info == nil || info.ChannelMeta == nil || !info.ChannelSetting.PrefillCompatibilityEnabled {
+	if !isPrefillCompatibilityActive(info) {
 		return false
 	}
 	switch info.RelayFormat {

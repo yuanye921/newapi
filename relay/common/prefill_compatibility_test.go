@@ -360,3 +360,57 @@ func TestApplyPrefillCompatibilityJSONRejectsInvalidRoot(t *testing.T) {
 	_, _, err := ApplyPrefillCompatibilityJSON([]byte(`{"messages":`), types.RelayFormatOpenAI)
 	require.Error(t, err)
 }
+
+func TestApplyPrefillCompatibilityDetectsAssistantBeforeTrailingSystem(t *testing.T) {
+	t.Run("typed openai request with trailing system", func(t *testing.T) {
+		req := &dto.GeneralOpenAIRequest{
+			Messages: []dto.Message{
+				{Role: "system", Content: "top card"},
+				{Role: "user", Content: "hello"},
+				{Role: "assistant", Content: "understood, starting story:"},
+				{Role: "system", Content: "post-history directive"},
+			},
+		}
+		require.True(t, ApplyPrefillCompatibility(req))
+		require.Len(t, req.Messages, 5)
+		assert.Equal(t, "user", req.Messages[4].Role)
+		assert.Equal(t, ".", req.Messages[4].Content)
+		assert.False(t, ApplyPrefillCompatibility(req), "must remain idempotent")
+	})
+
+	t.Run("typed openai request skips explicit prefix=true", func(t *testing.T) {
+		prefixTrue := true
+		req := &dto.GeneralOpenAIRequest{
+			Messages: []dto.Message{
+				{Role: "user", Content: "hello"},
+				{Role: "assistant", Content: "```python\n", Prefix: &prefixTrue},
+			},
+		}
+		assert.False(t, ApplyPrefillCompatibility(req))
+		assert.Len(t, req.Messages, 2)
+	})
+
+	t.Run("openai raw json with trailing developer turn", func(t *testing.T) {
+		raw := []byte(`{"messages":[{"role":"user","content":"hi"},{"role":"assistant","content":"prefill"},{"role":"developer","content":"depth 0"}]}`)
+		updated, changed, err := ApplyPrefillCompatibilityJSON(raw, types.RelayFormatOpenAI)
+		require.NoError(t, err)
+		require.True(t, changed)
+		assert.Equal(t, int64(4), gjson.GetBytes(updated, "messages.#").Int())
+		assert.Equal(t, "user", gjson.GetBytes(updated, "messages.3.role").String())
+		assert.Equal(t, ".", gjson.GetBytes(updated, "messages.3.content").String())
+
+		_, changedAgain, err := ApplyPrefillCompatibilityJSON(updated, types.RelayFormatOpenAI)
+		require.NoError(t, err)
+		assert.False(t, changedAgain)
+	})
+
+	t.Run("responses raw json with trailing system turn", func(t *testing.T) {
+		raw := []byte(`{"input":[{"role":"user","content":"hi"},{"role":"assistant","content":"prefill"},{"type":"message","role":"system","content":"post"}]}`)
+		updated, changed, err := ApplyPrefillCompatibilityJSON(raw, types.RelayFormatOpenAIResponses)
+		require.NoError(t, err)
+		require.True(t, changed)
+		assert.Equal(t, int64(4), gjson.GetBytes(updated, "input.#").Int())
+		assert.Equal(t, "user", gjson.GetBytes(updated, "input.3.role").String())
+		assert.Equal(t, ".", gjson.GetBytes(updated, "input.3.content").String())
+	})
+}

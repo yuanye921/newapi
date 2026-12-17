@@ -65,8 +65,18 @@ func applyOpenAIPrefillCompatibility(request *dto.GeneralOpenAIRequest) bool {
 	if request == nil || len(request.Messages) == 0 {
 		return false
 	}
-	last := &request.Messages[len(request.Messages)-1]
-	if last.Role != "assistant" || openAIMessageHasToolCalls(last) {
+	var lastConversation *dto.Message
+	for i := len(request.Messages) - 1; i >= 0; i-- {
+		if isSystemOrDeveloperRole(request.Messages[i].Role) {
+			continue
+		}
+		lastConversation = &request.Messages[i]
+		break
+	}
+	if lastConversation == nil ||
+		lastConversation.Role != "assistant" ||
+		lastConversation.GetPrefix() ||
+		openAIMessageHasToolCalls(lastConversation) {
 		return false
 	}
 	request.Messages = append(request.Messages, dto.Message{
@@ -173,9 +183,22 @@ func appendOpenAIUserTurnJSON(root map[string]json.RawMessage) bool {
 	if err := appcommon.Unmarshal(root["messages"], &messages); err != nil || len(messages) == 0 {
 		return false
 	}
-	var last dto.Message
-	if err := appcommon.Unmarshal(messages[len(messages)-1], &last); err != nil ||
-		last.Role != "assistant" || openAIMessageHasToolCalls(&last) {
+	var lastConversation *dto.Message
+	for i := len(messages) - 1; i >= 0; i-- {
+		var candidate dto.Message
+		if err := appcommon.Unmarshal(messages[i], &candidate); err != nil {
+			return false
+		}
+		if isSystemOrDeveloperRole(candidate.Role) {
+			continue
+		}
+		lastConversation = &candidate
+		break
+	}
+	if lastConversation == nil ||
+		lastConversation.Role != "assistant" ||
+		lastConversation.GetPrefix() ||
+		openAIMessageHasToolCalls(lastConversation) {
 		return false
 	}
 	return appendRawUserMessage(root, "messages", messages)
@@ -293,14 +316,26 @@ func appendResponsesUserTurn(input json.RawMessage) (json.RawMessage, bool) {
 	if err := appcommon.Unmarshal(input, &items); err != nil || len(items) == 0 {
 		return input, false
 	}
-	var last struct {
+	type responsesTurnProbe struct {
 		Type string `json:"type,omitempty"`
 		Role string `json:"role,omitempty"`
 	}
-	if err := appcommon.Unmarshal(items[len(items)-1], &last); err != nil || last.Role != "assistant" {
+	var lastConversation *responsesTurnProbe
+	for i := len(items) - 1; i >= 0; i-- {
+		var candidate responsesTurnProbe
+		if err := appcommon.Unmarshal(items[i], &candidate); err != nil {
+			return input, false
+		}
+		if (candidate.Type == "" || candidate.Type == "message") && isSystemOrDeveloperRole(candidate.Role) {
+			continue
+		}
+		lastConversation = &candidate
+		break
+	}
+	if lastConversation == nil || lastConversation.Role != "assistant" {
 		return input, false
 	}
-	if last.Type != "" && last.Type != "message" {
+	if lastConversation.Type != "" && lastConversation.Type != "message" {
 		return input, false
 	}
 	placeholder, err := appcommon.Marshal(map[string]any{

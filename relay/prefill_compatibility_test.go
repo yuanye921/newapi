@@ -10,6 +10,7 @@ import (
 	"github.com/QuantumNous/new-api/dto"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
+	"github.com/QuantumNous/new-api/setting/model_setting"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -200,4 +201,44 @@ func TestPreparePassThroughRequestBodyAppliesInlinePostSystem(t *testing.T) {
 	assert.Equal(t, "user", gjson.GetBytes(updated, "messages.2.role").String())
 	assert.Equal(t, "[System instruction]: depth0", gjson.GetBytes(updated, "messages.2.content").String())
 	assert.Equal(t, int64(len(updated)), info.UpstreamRequestBodySize)
+}
+
+func TestPrefillCompatibilityGlobalAndAutoPolicies(t *testing.T) {
+	gs := model_setting.GetGlobalSettings()
+	origAuto := gs.AutoPrefillCompatibilityEnabled
+	origForce := gs.PrefillCompatibilityEnabled
+	t.Cleanup(func() {
+		gs.AutoPrefillCompatibilityEnabled = origAuto
+		gs.PrefillCompatibilityEnabled = origForce
+	})
+
+	gs.AutoPrefillCompatibilityEnabled = true
+	gs.PrefillCompatibilityEnabled = false
+
+	// Auto-enabled for Gemini and Claude 4.6+ even when channel switch is false
+	assert.True(t, prefillCompatibilityEnabledForRequest(&relaycommon.RelayInfo{
+		RelayFormat:     types.RelayFormatOpenAI,
+		RelayMode:       relayconstant.RelayModeChatCompletions,
+		OriginModelName: "[or]gemini-4-argon",
+		ChannelMeta:     &relaycommon.ChannelMeta{},
+	}))
+	assert.True(t, prefillCompatibilityEnabledForRequest(&relaycommon.RelayInfo{
+		RelayFormat:     types.RelayFormatClaude,
+		OriginModelName: "[按量MAXCC]claude-opus-4-6",
+		ChannelMeta:     &relaycommon.ChannelMeta{},
+	}))
+	// Legacy Claude 4.5 remains untouched when channel & force-all switches are false
+	assert.False(t, prefillCompatibilityEnabledForRequest(&relaycommon.RelayInfo{
+		RelayFormat:     types.RelayFormatClaude,
+		OriginModelName: "[薄甲逆]claude-sonnet-4-5",
+		ChannelMeta:     &relaycommon.ChannelMeta{},
+	}))
+
+	// Force-all switch enables prefill compatibility on every model
+	gs.PrefillCompatibilityEnabled = true
+	assert.True(t, prefillCompatibilityEnabledForRequest(&relaycommon.RelayInfo{
+		RelayFormat:     types.RelayFormatClaude,
+		OriginModelName: "[薄甲逆]claude-sonnet-4-5",
+		ChannelMeta:     &relaycommon.ChannelMeta{},
+	}))
 }

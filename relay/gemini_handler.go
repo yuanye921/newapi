@@ -63,14 +63,13 @@ func GeminiHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *typ
 	if err != nil {
 		return types.NewError(fmt.Errorf("failed to copy request to GeminiChatRequest: %w", err), types.ErrorCodeInvalidRequest, types.ErrOptionWithSkipRetry())
 	}
-	if prefillCompatibilityEnabledForRequest(info) {
-		relaycommon.ApplyPrefillCompatibility(request)
-	}
-
 	// model mapped 模型映射
 	err = helper.ModelMappedHelper(c, info, request)
 	if err != nil {
 		return types.NewError(err, types.ErrorCodeChannelModelMappedError, types.ErrOptionWithSkipRetry())
+	}
+	if prefillCompatibilityEnabledForRequest(info) {
+		relaycommon.ApplyPrefillCompatibility(request)
 	}
 
 	if model_setting.GetGeminiSettings().ThinkingAdapterEnabled {

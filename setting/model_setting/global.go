@@ -2,6 +2,7 @@ package model_setting
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/QuantumNous/new-api/setting/config"
@@ -34,13 +35,17 @@ func (p ChatCompletionsToResponsesPolicy) IsChannelEnabled(channelID int, channe
 
 type GlobalSettings struct {
 	PassThroughRequestEnabled        bool                             `json:"pass_through_request_enabled"`
+	AutoPrefillCompatibilityEnabled  bool                             `json:"auto_prefill_compatibility_enabled"`
+	PrefillCompatibilityEnabled      bool                             `json:"prefill_compatibility_enabled"`
 	ThinkingModelBlacklist           []string                         `json:"thinking_model_blacklist"`
 	ChatCompletionsToResponsesPolicy ChatCompletionsToResponsesPolicy `json:"chat_completions_to_responses_policy"`
 }
 
 // 默认配置
 var defaultOpenaiSettings = GlobalSettings{
-	PassThroughRequestEnabled: false,
+	PassThroughRequestEnabled:       false,
+	AutoPrefillCompatibilityEnabled: true,
+	PrefillCompatibilityEnabled:     false,
 	ThinkingModelBlacklist: []string{
 		"moonshotai/kimi-k2-thinking",
 		"kimi-k2-thinking",
@@ -74,6 +79,66 @@ func ShouldPreserveThinkingSuffix(modelName string) bool {
 		if strings.TrimSpace(entry) == target {
 			return true
 		}
+	}
+	return false
+}
+
+// ModelRequiresPrefillCompatibility reports whether a model family natively
+// rejects trailing assistant/model prefill turns (such as Gemini/Gemma and
+// Claude 4.6+ / 5+ / Fable generations).
+func ModelRequiresPrefillCompatibility(modelName string) bool {
+	lower := strings.ToLower(strings.TrimSpace(modelName))
+	if lower == "" {
+		return false
+	}
+
+	if strings.Contains(lower, "embedding") ||
+		strings.Contains(lower, "tts") ||
+		strings.Contains(lower, "imagen") ||
+		strings.Contains(lower, "veo") {
+		return false
+	}
+
+	if strings.Contains(lower, "gemini") || strings.Contains(lower, "gemma") {
+		return true
+	}
+
+	claudeIdx := strings.Index(lower, "claude")
+	if claudeIdx == -1 {
+		return false
+	}
+
+	tail := lower[claudeIdx+len("claude"):]
+	tokens := strings.FieldsFunc(tail, func(r rune) bool {
+		return r == '-' || r == '_' || r == '.' || r == '/' || r == ':' || r == '@'
+	})
+	for i, tok := range tokens {
+		if tok == "fable" {
+			return true
+		}
+		if tok == "opus" || tok == "sonnet" || tok == "haiku" || tok == "instant" {
+			continue
+		}
+		major, err := strconv.Atoi(tok)
+		if err != nil {
+			continue
+		}
+		if major >= 100 {
+			return false
+		}
+		if major >= 5 {
+			return true
+		}
+		if major <= 3 {
+			return false
+		}
+		// major == 4: Claude 4.6+ dropped assistant prefill; 4.0/4.1/4.5 still allow it.
+		if i+1 < len(tokens) {
+			if minor, mErr := strconv.Atoi(tokens[i+1]); mErr == nil && minor < 100 {
+				return minor >= 6
+			}
+		}
+		return false
 	}
 	return false
 }

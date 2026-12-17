@@ -93,7 +93,7 @@ func chatCompletionsViaResponses(c *gin.Context, info *relaycommon.RelayInfo, ad
 			return nil, types.NewError(err, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())
 		}
 	}
-	if info.ChannelSetting.PrefillCompatibilityEnabled {
+	if isPrefillCompatibilityActive(info) {
 		chatJSON, _, err = relaycommon.ApplyPrefillCompatibilityJSON(chatJSON, types.RelayFormatOpenAI)
 		if err != nil {
 			return nil, types.NewError(err, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())
@@ -145,7 +145,7 @@ func chatCompletionsViaResponses(c *gin.Context, info *relaycommon.RelayInfo, ad
 			return nil, types.NewError(err, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())
 		}
 	}
-	if info.ChannelSetting.PrefillCompatibilityEnabled {
+	if isPrefillCompatibilityActive(info) {
 		jsonData, _, err = relaycommon.ApplyPrefillCompatibilityJSON(jsonData, info.GetFinalRequestRelayFormat())
 		if err != nil {
 			return nil, types.NewError(err, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())

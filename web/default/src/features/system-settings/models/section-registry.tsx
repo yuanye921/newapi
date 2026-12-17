@@ -46,6 +46,10 @@ const MODELS_SECTIONS = [
           global: {
             pass_through_request_enabled:
               settings['global.pass_through_request_enabled'],
+            auto_prefill_compatibility_enabled:
+              settings['global.auto_prefill_compatibility_enabled'] ?? true,
+            prefill_compatibility_enabled:
+              settings['global.prefill_compatibility_enabled'] ?? false,
             thinking_model_blacklist: formatJsonForEditor(
               settings['global.thinking_model_blacklist'],
               '[]'
