@@ -20,6 +20,7 @@ import { PublicLayout } from '@/components/layout'
 import { Footer } from '@/components/layout/components/footer'
 
 import { ChannelGuideSection } from './components/channel-guide-section'
+import { ChannelPrimerSection } from './components/channel-primer-section'
 import { DocsHero } from './components/docs-hero'
 import { ErrorGuideSection } from './components/error-guide-section'
 import { WebmasterNotesSection } from './components/webmaster-notes-section'
@@ -29,6 +30,7 @@ export function Docs() {
     <PublicLayout showMainContainer={false} starryVariant='hero'>
       <main>
         <DocsHero />
+        <ChannelPrimerSection />
         <ChannelGuideSection />
         <ErrorGuideSection />
         <WebmasterNotesSection />

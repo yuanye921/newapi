@@ -147,7 +147,7 @@ export function getChannelCategories(t: TFunction): ChannelCategory[] {
         {
           id: 'gemini-official-a',
           tag: '[官A]',
-          searchKeyword: '[官A]',
+          searchKeyword: '[官A]gemini',
           name: t('AI Studio Official Direct'),
           billing: t('Token-based'),
           stars: 4,
@@ -279,6 +279,25 @@ export function getChannelCategories(t: TFunction): ChannelCategory[] {
           ),
         },
         {
+          id: 'claude-official-enterprise',
+          tag: '[官A] / [企业直连]',
+          searchKeyword: '[官A]claude',
+          name: t(
+            'Anthropic 1P Official & Enterprise Cloud Direct · Top-Tier Backup'
+          ),
+          billing: t('Token-based'),
+          stars: 4,
+          models:
+            'claude-fable-5-2 / claude-opus-4-6, 5, 5-5 / claude-sonnet-5-5',
+          highlight: t('Premium Backup'),
+          summary: t(
+            '[官A] routes directly through Anthropic’s first-party official API while [企业直连] connects via enterprise-grade AWS Bedrock—both support Anthropic and OpenAI endpoints, native 1M context, and prompt-cache discounts with zero injected system prompts, making them pure top-tier backup routes alongside [or] for quality-focused players.'
+          ),
+          caveat: t(
+            'Currently the two most expensive routes in the entire Claude lineup, and upstream risk controls mean supply could be cut off at any time without notice—avoid relying on them as your sole daily driver and stick with [按量MAXCC] for regular marathons.'
+          ),
+        },
+        {
           id: 'claude-thin-rev',
           tag: '[薄甲逆] / [薄逆量]',
           searchKeyword: '[薄',
@@ -308,7 +327,7 @@ export function getChannelCategories(t: TFunction): ChannelCategory[] {
             'Official AWS Bedrock forward route supporting both OpenAI and Anthropic endpoints. First-tier literary delicacy, with empty-reply compensation enabled on core Opus and Fable models.'
           ),
           caveat: t(
-            'Not recommended as a daily driver: upstream supply is very unstable and prices are the highest in the Claude lineup—enjoy it when in stock, and rely on [按量MAXCC] or [按量CC特价] for regular play.'
+            'Not recommended as a daily driver: upstream supply is very unstable and pricing sits in the premium bracket—enjoy it when in stock, and rely on [按量MAXCC] or [按量CC特价] for regular play.'
           ),
         },
         {
@@ -567,12 +586,12 @@ export function getErrorCodeItems(t: TFunction): ErrorCodeItem[] {
     {
       code: '400',
       side: '4xx',
-      title: t('Bad Request Format'),
+      title: t('Bad Request / Safety Prompt Block'),
       cause: t(
-        'Invalid parameters, malformed request body, or mismatched model name / endpoint format.'
+        'Either invalid parameters / mismatched endpoint format, or an upstream input-safety block (most notably Gemini AIS routes flagging prompts for “sensitive words”—often unrelated to NSFW and triggered by ordinary words).'
       ),
       fix: t(
-        'Verify the exact model ID (including square-bracket prefixes), check Base URL, and disable incompatible client parameters.'
+        'For parameter issues, check the full model ID (with brackets) and disable incompatible flags. For safety blocks, re-rolling without editing does nothing—modify or trim recent input text to isolate the trigger word, or switch to a VT-route channel.'
       ),
     },
     {

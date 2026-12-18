@@ -47,11 +47,14 @@ import {
   useDataTable,
 } from '@/components/data-table'
 import { Button } from '@/components/ui/button'
-import { combineBillingExpr } from '@/features/pricing/lib/billing-expr'
 import { useMediaQuery } from '@/hooks'
 
 import { safeJsonParse } from '../utils/json-parser'
-import type { PricingMode } from './model-pricing-core'
+import {
+  applyModelPricingUpdate,
+  type ApplyModelPricingOptions,
+  type PricingMode,
+} from './model-pricing-core'
 import {
   ModelPricingEditorPanel,
   type ModelPricingEditorPanelHandle,
@@ -232,8 +235,8 @@ const ModelRatioVisualEditorComponent = forwardRef<
       .map((name) => {
         const saved = savedByName.get(name)
         const draft = draftByName.get(name)
-        const displayed = saved ??
-          draft ?? { name, billingMode: 'per-token', hasConflict: false }
+        const displayed = draft ??
+          saved ?? { name, billingMode: 'per-token', hasConflict: false }
         const savedSignature = getSnapshotSignature(saved)
         const draftSignature = getSnapshotSignature(draft)
 
@@ -297,6 +300,11 @@ const ModelRatioVisualEditorComponent = forwardRef<
     [models]
   )
 
+  const existingModelNames = useMemo(
+    () => new Set(models.map((model) => model.name)),
+    [models]
+  )
+
   const handleEdit = useCallback(
     (model: ModelRow) => {
       const editableModel = model.draft ?? model.saved ?? model
@@ -319,6 +327,7 @@ const ModelRatioVisualEditorComponent = forwardRef<
         billingMode: editBillingMode,
         billingExpr: editableModel.billingExpr,
         requestRuleExpr: editableModel.requestRuleExpr,
+        dailyRequestLimit: editableModel.dailyRequestLimit,
       })
       setEditorOpen(true)
       if (isMobile) setSheetOpen(true)
@@ -498,145 +507,39 @@ const ModelRatioVisualEditorComponent = forwardRef<
   })
 
   const persistPricingData = useCallback(
-    (
-      data: ModelRatioData,
-      targetNames: string[] = [data.name],
-      includeDailyLimit = true
-    ) => {
-      const priceMap = safeJsonParse<Record<string, number>>(modelPrice, {
-        fallback: {},
-        silent: true,
-      })
-      const ratioMap = safeJsonParse<Record<string, number>>(modelRatio, {
-        fallback: {},
-        silent: true,
-      })
-      const cacheMap = safeJsonParse<Record<string, number>>(cacheRatio, {
-        fallback: {},
-        silent: true,
-      })
-      const createCacheMap = safeJsonParse<Record<string, number>>(
-        createCacheRatio,
-        { fallback: {}, silent: true }
-      )
-      const completionMap = safeJsonParse<Record<string, number>>(
-        completionRatio,
-        { fallback: {}, silent: true }
-      )
-      const imageMap = safeJsonParse<Record<string, number>>(imageRatio, {
-        fallback: {},
-        silent: true,
-      })
-      const audioMap = safeJsonParse<Record<string, number>>(audioRatio, {
-        fallback: {},
-        silent: true,
-      })
-      const audioCompletionMap = safeJsonParse<Record<string, number>>(
-        audioCompletionRatio,
-        { fallback: {}, silent: true }
-      )
-      const billingModeMap = safeJsonParse<Record<string, string>>(
-        billingMode,
-        { fallback: {}, silent: true }
-      )
-      const billingExprMap = safeJsonParse<Record<string, string>>(
-        billingExpr,
-        { fallback: {}, silent: true }
-      )
-      const dailyRequestLimitMap = safeJsonParse<Record<string, number>>(
-        dailyRequestLimits,
-        { fallback: {}, silent: true }
+    (data: ModelRatioData, options?: ApplyModelPricingOptions) => {
+      const next = applyModelPricingUpdate(
+        {
+          modelPrice,
+          modelRatio,
+          cacheRatio,
+          createCacheRatio,
+          completionRatio,
+          imageRatio,
+          audioRatio,
+          audioCompletionRatio,
+          billingMode,
+          billingExpr,
+          dailyRequestLimits,
+        },
+        data,
+        options
       )
 
-      const setIfPresent = (
-        target: Record<string, number>,
-        name: string,
-        value: string | undefined
-      ) => {
-        if (!value || value === '') return
-        const parsed = parseFloat(value)
-        if (Number.isFinite(parsed)) target[name] = parsed
-      }
-
-      targetNames.forEach((name) => {
-        delete priceMap[name]
-        delete ratioMap[name]
-        delete cacheMap[name]
-        delete createCacheMap[name]
-        delete completionMap[name]
-        delete imageMap[name]
-        delete audioMap[name]
-        delete audioCompletionMap[name]
-        delete billingModeMap[name]
-        delete billingExprMap[name]
-        if (includeDailyLimit) delete dailyRequestLimitMap[name]
-
-        if (data.billingMode === 'tiered_expr') {
-          const combined = combineBillingExpr(
-            data.billingExpr || '',
-            data.requestRuleExpr || ''
-          )
-          if (combined) {
-            billingModeMap[name] = 'tiered_expr'
-            billingExprMap[name] = combined
-          }
-          // Always serialize ratio/price values for tiered_expr models so they
-          // serve as fallback during multi-instance sync delays. The backend's
-          // ModelPriceHelper checks billing_mode first, so these values are
-          // only consulted when billing_setting hasn't propagated yet.
-          setIfPresent(priceMap, name, data.price)
-          setIfPresent(ratioMap, name, data.ratio)
-          setIfPresent(cacheMap, name, data.cacheRatio)
-          setIfPresent(createCacheMap, name, data.createCacheRatio)
-          setIfPresent(completionMap, name, data.completionRatio)
-          setIfPresent(imageMap, name, data.imageRatio)
-          setIfPresent(audioMap, name, data.audioRatio)
-          setIfPresent(audioCompletionMap, name, data.audioCompletionRatio)
-        } else if (data.price && data.price !== '') {
-          setIfPresent(priceMap, name, data.price)
-        } else {
-          setIfPresent(ratioMap, name, data.ratio)
-          setIfPresent(cacheMap, name, data.cacheRatio)
-          setIfPresent(createCacheMap, name, data.createCacheRatio)
-          setIfPresent(completionMap, name, data.completionRatio)
-          setIfPresent(imageMap, name, data.imageRatio)
-          setIfPresent(audioMap, name, data.audioRatio)
-          setIfPresent(audioCompletionMap, name, data.audioCompletionRatio)
-        }
-
-        if (includeDailyLimit) {
-          const dailyLimit = Number(data.dailyRequestLimit || 0)
-          if (Number.isInteger(dailyLimit) && dailyLimit > 0) {
-            dailyRequestLimitMap[name] = dailyLimit
-          }
-        }
-      })
-
-      onChange('ModelPrice', JSON.stringify(priceMap, null, 2))
-      onChange('ModelRatio', JSON.stringify(ratioMap, null, 2))
-      onChange('CacheRatio', JSON.stringify(cacheMap, null, 2))
-      onChange('CreateCacheRatio', JSON.stringify(createCacheMap, null, 2))
-      onChange('CompletionRatio', JSON.stringify(completionMap, null, 2))
-      onChange('ImageRatio', JSON.stringify(imageMap, null, 2))
-      onChange('AudioRatio', JSON.stringify(audioMap, null, 2))
+      onChange('ModelPrice', next.modelPrice)
+      onChange('ModelRatio', next.modelRatio)
+      onChange('CacheRatio', next.cacheRatio)
+      onChange('CreateCacheRatio', next.createCacheRatio)
+      onChange('CompletionRatio', next.completionRatio)
+      onChange('ImageRatio', next.imageRatio)
+      onChange('AudioRatio', next.audioRatio)
+      onChange('AudioCompletionRatio', next.audioCompletionRatio)
+      onChange('billing_setting.billing_mode', next.billingMode)
+      onChange('billing_setting.billing_expr', next.billingExpr)
       onChange(
-        'AudioCompletionRatio',
-        JSON.stringify(audioCompletionMap, null, 2)
+        'model_limit_setting.daily_request_limits',
+        next.dailyRequestLimits
       )
-      onChange(
-        'billing_setting.billing_mode',
-        JSON.stringify(billingModeMap, null, 2)
-      )
-      onChange(
-        'billing_setting.billing_expr',
-        JSON.stringify(billingExprMap, null, 2)
-      )
-      if (includeDailyLimit) {
-        onChange(
-          'model_limit_setting.daily_request_limits',
-          JSON.stringify(dailyRequestLimitMap, null, 2)
-        )
-      }
     },
     [
       modelPrice,
@@ -660,35 +563,44 @@ const ModelRatioVisualEditorComponent = forwardRef<
       return
     }
 
+    const selectedNames = table
+      .getFilteredSelectedRowModel()
+      .rows.map((row) => row.original.name)
+
+    if (selectedNames.length === 0) {
+      toast.error(t('Select at least one target model'))
+      return
+    }
+
+    const previousName = editData.name
     let sourceData = editData
     if (editorOpen && editorPanelRef.current) {
       const committed = await editorPanelRef.current.commitDraft()
       if (!committed) return
       sourceData = committed
-      setEditData(committed)
     }
 
-    const targetNames = table
-      .getFilteredSelectedRowModel()
-      .rows.map((row) => row.original.name)
+    const additionalTargetNames = selectedNames.filter(
+      (name) => name !== previousName && name !== sourceData.name
+    )
 
-    if (targetNames.length === 0) {
+    if (additionalTargetNames.length === 0) {
       toast.error(t('Select at least one target model'))
       return
     }
 
-    // Persist to the source model too, so targets never carry pricing the
-    // source itself would lose if the editor draft were abandoned.
-    persistPricingData(
-      sourceData,
-      [...new Set([sourceData.name, ...targetNames])],
-      false
-    )
+    // Persist to the source model too (including any rename and daily limit),
+    // while applying only pricing fields to target models.
+    persistPricingData(sourceData, {
+      previousName,
+      additionalTargetNames,
+    })
+    setEditData(sourceData)
     table.resetRowSelection()
     toast.success(
       t('Applied {{name}} pricing to {{count}} models', {
         name: sourceData.name,
-        count: targetNames.length,
+        count: additionalTargetNames.length,
       })
     )
   }, [editData, editorOpen, persistPricingData, t, table])
@@ -700,12 +612,22 @@ const ModelRatioVisualEditorComponent = forwardRef<
         if (!editorOpen || !editorPanelRef.current) return true
         const data = await editorPanelRef.current.commitDraft()
         if (!data) return false
-        persistPricingData(data)
+        const previousName = editData?.name
+        persistPricingData(data, { previousName })
+        if (previousName && previousName !== data.name) {
+          setRowSelection((prev) => {
+            if (!prev[previousName]) return prev
+            const next = { ...prev }
+            delete next[previousName]
+            next[data.name] = true
+            return next
+          })
+        }
         setEditData(data)
         return true
       },
     }),
-    [editorOpen, persistPricingData]
+    [editData?.name, editorOpen, persistPricingData]
   )
 
   const hasRows = table.getRowModel().rows.length > 0
@@ -817,10 +739,12 @@ const ModelRatioVisualEditorComponent = forwardRef<
         </div>
 
         <div className='hidden min-h-0 min-w-0 md:block'>
-          {editorOpen ? (
+          {!isMobile && editorOpen ? (
             <ModelPricingEditorPanel
               ref={editorPanelRef}
               editData={editData}
+              existingModelNames={existingModelNames}
+              nameReadOnly={filterMode === 'unset'}
               onSave={onSave}
               isSaving={isSaving}
               className='h-full min-h-0'
@@ -861,6 +785,8 @@ const ModelRatioVisualEditorComponent = forwardRef<
           open={sheetOpen}
           onOpenChange={setSheetOpen}
           editData={editData}
+          existingModelNames={existingModelNames}
+          nameReadOnly={filterMode === 'unset'}
           onSave={onSave}
           isSaving={isSaving}
         />
@@ -885,6 +811,7 @@ export const ModelRatioVisualEditor = memo(
         nextProps.savedAudioCompletionRatio &&
       prevProps.savedBillingMode === nextProps.savedBillingMode &&
       prevProps.savedBillingExpr === nextProps.savedBillingExpr &&
+      prevProps.savedDailyRequestLimits === nextProps.savedDailyRequestLimits &&
       prevProps.modelPrice === nextProps.modelPrice &&
       prevProps.modelRatio === nextProps.modelRatio &&
       prevProps.cacheRatio === nextProps.cacheRatio &&
@@ -895,6 +822,7 @@ export const ModelRatioVisualEditor = memo(
       prevProps.audioCompletionRatio === nextProps.audioCompletionRatio &&
       prevProps.billingMode === nextProps.billingMode &&
       prevProps.billingExpr === nextProps.billingExpr &&
+      prevProps.dailyRequestLimits === nextProps.dailyRequestLimits &&
       prevProps.candidateModelNames === nextProps.candidateModelNames &&
       prevProps.candidateModelsLoading === nextProps.candidateModelsLoading &&
       prevProps.filterMode === nextProps.filterMode &&

@@ -89,22 +89,28 @@ export function DocsHero() {
               {t('1. Billing Modes')}
             </a>
             <a
+              href='#primer'
+              className='rounded-full border border-indigo-500/20 bg-indigo-500/8 px-3 py-1 font-medium text-slate-700 transition-colors hover:border-indigo-500/45 hover:text-indigo-700 dark:border-violet-300/15 dark:bg-violet-400/8 dark:text-slate-300 dark:hover:border-violet-300/40 dark:hover:text-white'
+            >
+              {t('2. Pricing & Pool Primer')}
+            </a>
+            <a
               href='#channels'
               className='rounded-full border border-indigo-500/20 bg-indigo-500/8 px-3 py-1 font-medium text-slate-700 transition-colors hover:border-indigo-500/45 hover:text-indigo-700 dark:border-violet-300/15 dark:bg-violet-400/8 dark:text-slate-300 dark:hover:border-violet-300/40 dark:hover:text-white'
             >
-              {t('2. Channel Directory')}
+              {t('3. Channel Directory')}
             </a>
             <a
               href='#errors'
               className='rounded-full border border-indigo-500/20 bg-indigo-500/8 px-3 py-1 font-medium text-slate-700 transition-colors hover:border-indigo-500/45 hover:text-indigo-700 dark:border-violet-300/15 dark:bg-violet-400/8 dark:text-slate-300 dark:hover:border-violet-300/40 dark:hover:text-white'
             >
-              {t('3. Error Code Board')}
+              {t('4. Error Code Board')}
             </a>
             <a
               href='#notes'
               className='rounded-full border border-indigo-500/20 bg-indigo-500/8 px-3 py-1 font-medium text-slate-700 transition-colors hover:border-indigo-500/45 hover:text-indigo-700 dark:border-violet-300/15 dark:bg-violet-400/8 dark:text-slate-300 dark:hover:border-violet-300/40 dark:hover:text-white'
             >
-              {t('4. Webmaster Notes')}
+              {t('5. Webmaster Notes')}
             </a>
           </nav>
         </AnimateInView>

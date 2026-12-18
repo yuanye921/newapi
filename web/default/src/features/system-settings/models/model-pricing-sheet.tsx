@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
-import { AlertTriangle, Save } from 'lucide-react'
+import { AlertTriangle, RotateCcw, Save } from 'lucide-react'
 import {
   forwardRef,
   useCallback,
@@ -89,6 +89,8 @@ type ModelPricingSheetProps = {
   open: boolean
   onOpenChange: (open: boolean) => void
   editData?: ModelRatioData | null
+  existingModelNames?: ReadonlySet<string>
+  nameReadOnly?: boolean
   onSave?: () => void | Promise<void>
   isSaving?: boolean
 }
@@ -108,7 +110,15 @@ export const ModelPricingSheet = forwardRef<
   ModelPricingEditorPanelHandle,
   ModelPricingSheetProps
 >(function ModelPricingSheet(
-  { open, onOpenChange, editData, onSave, isSaving },
+  {
+    open,
+    onOpenChange,
+    editData,
+    existingModelNames,
+    nameReadOnly,
+    onSave,
+    isSaving,
+  },
   ref
 ) {
   const { t } = useTranslation()
@@ -128,6 +138,8 @@ export const ModelPricingSheet = forwardRef<
         <ModelPricingEditorPanel
           ref={ref}
           editData={editData}
+          existingModelNames={existingModelNames}
+          nameReadOnly={nameReadOnly}
           onSave={onSave}
           isSaving={isSaving}
           className='h-full rounded-none border-0'
@@ -141,7 +153,7 @@ export const ModelPricingEditorPanel = forwardRef<
   ModelPricingEditorPanelHandle,
   ModelPricingEditorPanelProps
 >(function ModelPricingEditorPanel(
-  { editData, className, onSave, isSaving },
+  { editData, existingModelNames, nameReadOnly, className, onSave, isSaving },
   ref
 ) {
   const { t } = useTranslation()
@@ -157,9 +169,19 @@ export const ModelPricingEditorPanel = forwardRef<
   const [requestRuleExpr, setRequestRuleExpr] = useState('')
   const [editorReloadToken, setEditorReloadToken] = useState(0)
   const isEditMode = !!editData
+  const originalName = editData?.name
+
+  const pricingSchema = useMemo(
+    () =>
+      createModelPricingSchema(t, {
+        existingNames: existingModelNames,
+        originalName,
+      }),
+    [existingModelNames, originalName, t]
+  )
 
   const form = useForm<ModelPricingFormValues>({
-    resolver: zodResolver(createModelPricingSchema(t)),
+    resolver: zodResolver(pricingSchema),
     defaultValues: {
       name: '',
       price: '',
@@ -190,13 +212,13 @@ export const ModelPricingEditorPanel = forwardRef<
         audioCompletionRatio: editData.audioCompletionRatio || '',
         dailyRequestLimit: editData.dailyRequestLimit || '',
       })
-      setPricingMode(
-        editData.billingMode === 'tiered_expr'
-          ? 'tiered_expr'
-          : editData.price
-            ? 'per-request'
-            : 'per-token'
-      )
+      let nextPricingMode: PricingMode = 'per-token'
+      if (editData.billingMode === 'tiered_expr') {
+        nextPricingMode = 'tiered_expr'
+      } else if (editData.price) {
+        nextPricingMode = 'per-request'
+      }
+      setPricingMode(nextPricingMode)
       setBillingExpr(editData.billingExpr || '')
       setRequestRuleExpr(editData.requestRuleExpr || '')
     } else {
@@ -344,6 +366,23 @@ export const ModelPricingEditorPanel = forwardRef<
   }
 
   const watchedValues = form.watch()
+  const trimmedName = (watchedValues.name ?? '').trim()
+  const isRenaming = Boolean(
+    isEditMode &&
+    !nameReadOnly &&
+    originalName &&
+    trimmedName !== '' &&
+    trimmedName !== originalName
+  )
+
+  const handleRestoreOriginalName = useCallback(() => {
+    if (!originalName) return
+    form.setValue('name', originalName, {
+      shouldDirty: true,
+      shouldValidate: true,
+    })
+  }, [form, originalName])
+
   const previewRows = useMemo(
     () =>
       buildPreviewRows(
@@ -354,12 +393,14 @@ export const ModelPricingEditorPanel = forwardRef<
         promptPrice,
         lanePrices,
         laneEnabled,
-        t
+        t,
+        originalName
       ),
     [
       billingExpr,
       laneEnabled,
       lanePrices,
+      originalName,
       pricingMode,
       promptPrice,
       requestRuleExpr,
@@ -414,6 +455,19 @@ export const ModelPricingEditorPanel = forwardRef<
   }, [editData, laneEnabled, lanePrices, pricingMode, promptPrice, t])
 
   const validatePricingValues = useCallback(() => {
+    const currentName = form.getValues('name').trim()
+    if (
+      existingModelNames &&
+      currentName !== '' &&
+      currentName !== originalName &&
+      existingModelNames.has(currentName)
+    ) {
+      form.setError('name', {
+        message: t('Model name already exists'),
+      })
+      return false
+    }
+
     if (
       pricingMode === 'per-token' &&
       toNumberOrNull(promptPrice) === null &&
@@ -439,7 +493,16 @@ export const ModelPricingEditorPanel = forwardRef<
     }
 
     return true
-  }, [form, laneEnabled, lanePrices, pricingMode, promptPrice, t])
+  }, [
+    existingModelNames,
+    form,
+    laneEnabled,
+    lanePrices,
+    originalName,
+    pricingMode,
+    promptPrice,
+    t,
+  ])
 
   const buildSubmitData = useCallback(
     (values: ModelPricingFormValues) => {
@@ -525,18 +588,39 @@ export const ModelPricingEditorPanel = forwardRef<
                   name='name'
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>{t('Model name')}</FormLabel>
+                      <div className='flex items-center justify-between gap-2'>
+                        <FormLabel>{t('Model name')}</FormLabel>
+                        {isRenaming && (
+                          <Button
+                            type='button'
+                            variant='ghost'
+                            size='xs'
+                            onClick={handleRestoreOriginalName}
+                          >
+                            <RotateCcw data-icon='inline-start' />
+                            {t('Restore original name')}
+                          </Button>
+                        )}
+                      </div>
                       <FormControl>
                         <Input
                           placeholder={t('gpt-4')}
                           {...field}
-                          disabled={isEditMode}
+                          disabled={Boolean(nameReadOnly)}
                         />
                       </FormControl>
                       <FormDescription>
-                        {t(
-                          'The exact model identifier as used in API requests.'
-                        )}
+                        {isRenaming
+                          ? t(
+                              'Will rename "{{oldName}}" to "{{newName}}" on save.',
+                              {
+                                oldName: originalName,
+                                newName: trimmedName,
+                              }
+                            )
+                          : t(
+                              'The exact model identifier as used in API requests.'
+                            )}
                       </FormDescription>
                       <FormMessage />
                     </FormItem>
@@ -677,7 +761,7 @@ export const ModelPricingEditorPanel = forwardRef<
                     <FieldGroup className='gap-5'>
                       <TieredPricingEditor
                         key={editorReloadToken}
-                        modelName={watchedValues.name}
+                        modelName={originalName ?? watchedValues.name}
                         billingExpr={billingExpr}
                         requestRuleExpr={requestRuleExpr}
                         onBillingExprChange={setBillingExpr}

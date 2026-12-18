@@ -20,11 +20,36 @@ import * as z from 'zod'
 
 import { combineBillingExpr } from '@/features/pricing/lib/billing-expr'
 
+import { safeJsonParse } from '../utils/json-parser'
 import { formatPricingNumber } from './pricing-format'
 
-export const createModelPricingSchema = (t: (key: string) => string) =>
+type ModelPricingSchemaOptions = {
+  existingNames?: ReadonlySet<string>
+  originalName?: string
+}
+
+export const createModelPricingSchema = (
+  t: (key: string) => string,
+  options?: ModelPricingSchemaOptions
+) =>
   z.object({
-    name: z.string().min(1, t('Model name is required')),
+    name: z
+      .string()
+      .trim()
+      .min(1, t('Model name is required'))
+      .refine(
+        (value) => {
+          const trimmed = value.trim()
+          if (!options?.existingNames) return true
+          if (options.originalName && trimmed === options.originalName) {
+            return true
+          }
+          return !options.existingNames.has(trimmed)
+        },
+        {
+          message: t('Model name already exists'),
+        }
+      ),
     price: z.string().optional(),
     ratio: z.string().optional(),
     cacheRatio: z.string().optional(),
@@ -222,11 +247,26 @@ export function buildPreviewRows(
   promptPrice: string,
   lanePrices: Record<LaneKey, string>,
   laneEnabled: Record<LaneKey, boolean>,
-  t: (key: string) => string
+  t: (key: string) => string,
+  originalName?: string
 ): PreviewRow[] {
+  const trimmedName = (values.name ?? '').trim()
+  const renameRows: PreviewRow[] =
+    originalName && trimmedName !== '' && trimmedName !== originalName
+      ? [
+          {
+            key: 'rename',
+            label: t('Rename'),
+            value: `${originalName} → ${trimmedName}`,
+            multiline: true,
+          },
+        ]
+      : []
+
   if (mode === 'tiered_expr') {
     const effectiveExpr = combineBillingExpr(billingExpr, requestRuleExpr)
     return [
+      ...renameRows,
       { key: 'mode', label: 'BillingMode', value: 'tiered_expr' },
       {
         key: 'expr',
@@ -239,6 +279,7 @@ export function buildPreviewRows(
 
   if (mode === 'per-request') {
     return [
+      ...renameRows,
       {
         key: 'price',
         label: 'ModelPrice',
@@ -248,6 +289,7 @@ export function buildPreviewRows(
   }
 
   return [
+    ...renameRows,
     {
       key: 'inputPrice',
       label: t('Input price'),
@@ -302,4 +344,170 @@ export function buildPreviewRows(
           : t('Empty'),
     },
   ]
+}
+
+export type ModelPricingSerializedMaps = {
+  modelPrice: string
+  modelRatio: string
+  cacheRatio: string
+  createCacheRatio: string
+  completionRatio: string
+  imageRatio: string
+  audioRatio: string
+  audioCompletionRatio: string
+  billingMode: string
+  billingExpr: string
+  dailyRequestLimits: string
+}
+
+export type ApplyModelPricingOptions = {
+  previousName?: string
+  additionalTargetNames?: string[]
+}
+
+export function applyModelPricingUpdate(
+  maps: ModelPricingSerializedMaps,
+  data: ModelRatioData,
+  options?: ApplyModelPricingOptions
+): ModelPricingSerializedMaps {
+  const priceMap = safeJsonParse<Record<string, number>>(maps.modelPrice, {
+    fallback: {},
+    silent: true,
+  })
+  const ratioMap = safeJsonParse<Record<string, number>>(maps.modelRatio, {
+    fallback: {},
+    silent: true,
+  })
+  const cacheMap = safeJsonParse<Record<string, number>>(maps.cacheRatio, {
+    fallback: {},
+    silent: true,
+  })
+  const createCacheMap = safeJsonParse<Record<string, number>>(
+    maps.createCacheRatio,
+    { fallback: {}, silent: true }
+  )
+  const completionMap = safeJsonParse<Record<string, number>>(
+    maps.completionRatio,
+    { fallback: {}, silent: true }
+  )
+  const imageMap = safeJsonParse<Record<string, number>>(maps.imageRatio, {
+    fallback: {},
+    silent: true,
+  })
+  const audioMap = safeJsonParse<Record<string, number>>(maps.audioRatio, {
+    fallback: {},
+    silent: true,
+  })
+  const audioCompletionMap = safeJsonParse<Record<string, number>>(
+    maps.audioCompletionRatio,
+    { fallback: {}, silent: true }
+  )
+  const billingModeMap = safeJsonParse<Record<string, string>>(
+    maps.billingMode,
+    { fallback: {}, silent: true }
+  )
+  const billingExprMap = safeJsonParse<Record<string, string>>(
+    maps.billingExpr,
+    { fallback: {}, silent: true }
+  )
+  const dailyRequestLimitMap = safeJsonParse<Record<string, number>>(
+    maps.dailyRequestLimits,
+    { fallback: {}, silent: true }
+  )
+
+  const setIfPresent = (
+    target: Record<string, number>,
+    name: string,
+    value: string | undefined
+  ) => {
+    if (!value || value === '') return
+    const parsed = Number.parseFloat(value)
+    if (Number.isFinite(parsed)) target[name] = parsed
+  }
+
+  const clearModelEntries = (name: string, removeDailyLimit: boolean) => {
+    delete priceMap[name]
+    delete ratioMap[name]
+    delete cacheMap[name]
+    delete createCacheMap[name]
+    delete completionMap[name]
+    delete imageMap[name]
+    delete audioMap[name]
+    delete audioCompletionMap[name]
+    delete billingModeMap[name]
+    delete billingExprMap[name]
+    if (removeDailyLimit) {
+      delete dailyRequestLimitMap[name]
+    }
+  }
+
+  const writeModelEntries = (name: string, includeDailyLimit: boolean) => {
+    clearModelEntries(name, includeDailyLimit)
+
+    if (data.billingMode === 'tiered_expr') {
+      const combined = combineBillingExpr(
+        data.billingExpr || '',
+        data.requestRuleExpr || ''
+      )
+      if (combined) {
+        billingModeMap[name] = 'tiered_expr'
+        billingExprMap[name] = combined
+      }
+      // Always serialize ratio/price values for tiered_expr models so they
+      // serve as fallback during multi-instance sync delays. The backend's
+      // ModelPriceHelper checks billing_mode first, so these values are
+      // only consulted when billing_setting hasn't propagated yet.
+      setIfPresent(priceMap, name, data.price)
+      setIfPresent(ratioMap, name, data.ratio)
+      setIfPresent(cacheMap, name, data.cacheRatio)
+      setIfPresent(createCacheMap, name, data.createCacheRatio)
+      setIfPresent(completionMap, name, data.completionRatio)
+      setIfPresent(imageMap, name, data.imageRatio)
+      setIfPresent(audioMap, name, data.audioRatio)
+      setIfPresent(audioCompletionMap, name, data.audioCompletionRatio)
+    } else if (data.price && data.price !== '') {
+      setIfPresent(priceMap, name, data.price)
+    } else {
+      setIfPresent(ratioMap, name, data.ratio)
+      setIfPresent(cacheMap, name, data.cacheRatio)
+      setIfPresent(createCacheMap, name, data.createCacheRatio)
+      setIfPresent(completionMap, name, data.completionRatio)
+      setIfPresent(imageMap, name, data.imageRatio)
+      setIfPresent(audioMap, name, data.audioRatio)
+      setIfPresent(audioCompletionMap, name, data.audioCompletionRatio)
+    }
+
+    if (includeDailyLimit) {
+      const dailyLimit = Number(data.dailyRequestLimit || 0)
+      if (Number.isInteger(dailyLimit) && dailyLimit > 0) {
+        dailyRequestLimitMap[name] = dailyLimit
+      }
+    }
+  }
+
+  const previousName = options?.previousName
+  if (previousName && previousName !== data.name) {
+    clearModelEntries(previousName, true)
+  }
+
+  writeModelEntries(data.name, true)
+
+  for (const targetName of options?.additionalTargetNames ?? []) {
+    if (targetName === data.name || targetName === previousName) continue
+    writeModelEntries(targetName, false)
+  }
+
+  return {
+    modelPrice: JSON.stringify(priceMap, null, 2),
+    modelRatio: JSON.stringify(ratioMap, null, 2),
+    cacheRatio: JSON.stringify(cacheMap, null, 2),
+    createCacheRatio: JSON.stringify(createCacheMap, null, 2),
+    completionRatio: JSON.stringify(completionMap, null, 2),
+    imageRatio: JSON.stringify(imageMap, null, 2),
+    audioRatio: JSON.stringify(audioMap, null, 2),
+    audioCompletionRatio: JSON.stringify(audioCompletionMap, null, 2),
+    billingMode: JSON.stringify(billingModeMap, null, 2),
+    billingExpr: JSON.stringify(billingExprMap, null, 2),
+    dailyRequestLimits: JSON.stringify(dailyRequestLimitMap, null, 2),
+  }
 }

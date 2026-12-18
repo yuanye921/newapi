@@ -196,6 +196,66 @@ export function ErrorGuideSection() {
           })}
         </div>
 
+        {/* Gemini Safety Filter ("Armor") & 400 Sensitive-Word Callout */}
+        {sideFilter !== '5xx' &&
+          (selectedCode === null || selectedCode === '400') && (
+            <AnimateInView className='prophet-bento-card relative mb-6 overflow-hidden rounded-2xl border border-amber-500/25 p-5 sm:p-6 dark:border-amber-400/25'>
+              <div
+                aria-hidden='true'
+                className='absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-rose-400/80 to-transparent'
+              />
+              <div className='flex flex-wrap items-center gap-2'>
+                <span className='inline-flex items-center gap-1.5 rounded-lg border border-rose-500/30 bg-rose-500/12 px-2.5 py-0.5 text-xs font-bold text-rose-700 dark:border-rose-400/35 dark:bg-rose-400/15 dark:text-rose-200'>
+                  <ShieldAlert aria-hidden='true' className='size-3.5' />
+                  <span>{t('Gemini 400 Safety Block')}</span>
+                </span>
+                <h3 className='text-sm font-extrabold text-slate-900 sm:text-base dark:text-slate-50'>
+                  {t(
+                    'Gemini Safety Filter (“Armor”) & 400 Sensitive-Word False Positives'
+                  )}
+                </h3>
+              </div>
+
+              <div className='mt-3.5 grid grid-cols-1 gap-3 md:grid-cols-3'>
+                <div className='prophet-inner-panel rounded-xl p-3.5 text-xs leading-relaxed text-slate-600 sm:text-[13px] dark:text-slate-300'>
+                  <div className='mb-1 font-bold text-slate-900 dark:text-slate-100'>
+                    {t('01 · Multiple 4-Series Tightenings—Now Stricter Than Claude')}
+                  </div>
+                  {t(
+                    'Veteran players remember Gemini as having the lightest safety filter among the Big Three, but since the 4-series launched and went through multiple rounds of official tightening, its overall censorship is now stricter than Claude’s.'
+                  )}
+                </div>
+
+                <div className='prophet-inner-panel rounded-xl p-3.5 text-xs leading-relaxed text-slate-600 sm:text-[13px] dark:text-slate-300'>
+                  <div className='mb-1 font-bold text-slate-900 dark:text-slate-100'>
+                    {t('02 · Two Mainstream Routes (VT vs. AIS)—AIS Triggers Far Easier')}
+                  </div>
+                  {t(
+                    'Despite all the different channel prefixes on the market, mainstream routes mostly stem from Google’s commercial cloud Vertex (VT) or developer platform AI Studio (AIS). Because AIS serves free and individual developers worldwide, it enforces a harsh pre-screening word filter that frequently flags unrelated everyday words, whereas VT is noticeably more moderate.'
+                  )}
+                </div>
+
+                <div className='prophet-inner-panel rounded-xl p-3.5 text-xs leading-relaxed text-slate-600 sm:text-[13px] dark:text-slate-300'>
+                  <div className='mb-1 font-bold text-slate-900 dark:text-slate-100'>
+                    {t('03 · Not Necessarily NSFW—Blind Re-Rolling Won’t Help')}
+                  </div>
+                  {t(
+                    'Hitting this error often has nothing to do with NSFW content—an ordinary word in context simply tripped the keyword list. Because the request is bounced back before ever reaching the model, re-rolling unchanged will only repeat the exact same error; edit or trim your latest input in chunks to spot the culprit word, or pivot to a VT-route channel.'
+                  )}
+                </div>
+              </div>
+
+              <div className='mt-3 rounded-xl border border-amber-500/20 bg-amber-500/[0.06] px-3.5 py-2.5 font-mono text-[11.5px] leading-relaxed text-slate-700 sm:text-xs dark:border-amber-400/20 dark:bg-amber-400/[0.06] dark:text-slate-200'>
+                <span className='mr-1.5 font-sans font-bold text-amber-700 dark:text-amber-300'>
+                  {t('Typical 400 Error:')}
+                </span>
+                {t(
+                  '400 — Your submitted Prompt was flagged by the Google AI Studio content safety system as “containing sensitive words”, triggering its Generative AI Prohibited Use Policy.'
+                )}
+              </div>
+            </AnimateInView>
+          )}
+
         {/* Troubleshooting Cards Grid */}
         <div className='grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3'>
           {visibleErrors.map((err) => {
